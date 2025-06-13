@@ -1,9 +1,6 @@
-[user]
-  name = zhenkai.sun
-  email = sunzhenkai@users.noreply.github.com
 [pull]
   rebase = false
 [core]
-  editor = nvim
+  editor = vim
 [init]
 	defaultBranch = main
