@@ -1,1 +1,0 @@
-/home/user/.gstack/repo/review/checklist.md

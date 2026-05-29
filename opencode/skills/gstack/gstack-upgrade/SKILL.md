@@ -1,1 +1,0 @@
-/home/user/.gstack/repo/.opencode/skills/gstack-upgrade/SKILL.md
