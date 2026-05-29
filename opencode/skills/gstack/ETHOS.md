@@ -1,1 +1,1 @@
-/Users/user/.gstack/repo/ETHOS.md
+/home/user/.gstack/repo/ETHOS.md

@@ -1,1 +1,1 @@
-/Users/user/.gstack/repo/.opencode/skills/gstack/SKILL.md
+/home/user/.gstack/repo/.opencode/skills/gstack/SKILL.md

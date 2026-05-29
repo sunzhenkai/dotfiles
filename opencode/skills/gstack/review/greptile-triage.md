@@ -1,1 +1,1 @@
-/Users/user/.gstack/repo/review/greptile-triage.md
+/home/user/.gstack/repo/review/greptile-triage.md

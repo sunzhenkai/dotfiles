@@ -1,1 +1,1 @@
-/Users/user/.gstack/repo/review/TODOS-format.md
+/home/user/.gstack/repo/review/TODOS-format.md

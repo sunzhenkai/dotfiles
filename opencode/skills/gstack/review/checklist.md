@@ -1,1 +1,1 @@
-/Users/user/.gstack/repo/review/checklist.md
+/home/user/.gstack/repo/review/checklist.md
