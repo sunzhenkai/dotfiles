@@ -50,6 +50,8 @@ description: 针对任务不明确、周期可能很长或需要复杂问题排�
 | `split` | 本文件步骤；写文件时再读 [references/task-template.md](references/task-template.md)、[references/index-template.md](references/index-template.md) |
 | `chat` / `resume` | 本文件已够 |
 
+写台账（`INDEX.md` / `TASK.md`）时，除该阶段详情外再读 [references/ledger-write-discipline.md](references/ledger-write-discipline.md)；不写台账的阶段不读。
+
 ## 布局
 
 默认 `TASKS_ROOT` = 当前工作目录下的 `tasks/`。
@@ -79,7 +81,7 @@ tasks/
 
 - 单任务真相只在 `{taskRoot}/TASK.md`
 - 列出、选择、搜索任务时 **先读 INDEX.md**
-- `new` / `split` / `save` / `decide` / `handoff` / `archive` / `reopen` 必须同步对应行：任务名、标题、日期、一句话目标、相对 `tasks/` 的路径
+- `new` / `split` / `save` / `decide` / `handoff` / `archive` / `reopen` 必须同步对应行：任务名、标题、日期、一句话目标、相对 `tasks/` 的路径；写入纪律见 [references/ledger-write-discipline.md](references/ledger-write-discipline.md)
 - 不要把进展日志或对话抄进索引
 - 子任务行的任务列写 `{parent}/{sub}`、路径列写嵌套路径；父归档整树搬家后把子行路径批量更新为新位置
 - 发现漂移（目录有、索引无，或索引指向不存在的路径）：按 `ongoing/` 与 `archive/` 下的 `TASK.md`（含 `ongoing/{parent}/{sub}/` 一层子目录）**重建** INDEX，再继续
