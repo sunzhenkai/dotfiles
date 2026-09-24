@@ -60,7 +60,15 @@ print(tree_hash(Path('/tmp/verify-skill/<subdirectory>')))"
 diff -r /tmp/verify-skill/<subdirectory> ~/.agents/skills/<id>
 ```
 
-`diff -r` 允许的差异只有两处：「Only in /tmp/verify-skill/...」的 authoring 目录 `patches/`、`evals/`、`experience/`、`evolutions/`、`authoring/`（见坑 5）；以及 `~/.kiro` 副本正文末尾多出的 `$ARGUMENTS`（kiro layout 的固定渲染，`src/agents/sync.py`）。其余任何差异都说明下发没到位，回查 `defaults` 段输出。
+`diff -r` 的差异输出按三类判读，均为预期，不回报漂移：
+
+1. **上游侧多出 authoring 目录**（「Only in <上游>/...」的 `patches/`、`evals/`、`experience/`、`evolutions/`、`authoring/`）→ 下发时被剥离的设计，见坑 5。
+2. **`~/.kiro` 副本正文末尾多 `$ARGUMENTS`** → kiro layout 的固定渲染（`src/agents/sync.py`）。
+3. **本机侧多出运行残留**（「Only in <安装副本>/...」的 `__pycache__/` 等编译/缓存目录）→ 本机执行 skill 内脚本留下的产物，与下发内容无关，忽略即可。
+
+`diff -r` 报 `No such file or directory`：先查编目，该 skill 若标 `optional: true` 或其 group 被注释，则本机没有副本属预期（坑 9），此条目只验 `tree_hash == content_hash`，不必跑 `diff -r`。
+
+以上之外**任何**差异都说明下发没到位，回查 `defaults` 段输出。
 
 ## 坑实录（2026-09-20 实战沉淀）
 
