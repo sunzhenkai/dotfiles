@@ -16,13 +16,33 @@ description: "更新编目里已有第三方（外部）skill 的上游 revision
 ### 1. 重锁（仓库优先）
 
 ```bash
-make skills-lock-update
+LOG=$(mktemp /tmp/skills-lock-update-XXXX.log) && make skills-lock-update 2>&1 | tee "$LOG"
 ```
 
+**输出整体留存，不要 `tail` 管道里的实时输出**（坑 16）：要看末尾就 `tail "$LOG"`，要挑读就 `grep "$LOG"`。
+
 - 对每个 source：fetch HEAD → 逐 skill 跑审计脚本（`src/agents/lock_update.py` 的 `resolve_audit_script` 回退链：仓内 first-party 副本 → source checkout 自带的 `skills/skills-store/scripts/audit-skill.sh` → 本机受管副本 `~/.agents/skills/skills-store/scripts/audit-skill.sh`）→ 审计通过才写 lock；audit date 与 evidence 链接同步刷新。
-- 完成标准：输出末尾 `wrote agents/skills.lock.yaml sources=N blocked=0`。N 只数有推进的 source（已最新的显示 `current`，不计入）。
+- 完成标准：输出末尾 `wrote agents/skills.lock.yaml sources=N blocked=M`。N 只数有推进的 source（已最新的显示 `current`，不计入）；**M>0 是合法结局，不是失败**，走下面的 blocked 分支。
 - 默认警告也接受写入（fail-open）；要 fail closed 用 `FAIL_ON_WARN=1 make skills-lock-update`。
 - 这是全流程唯一必经的网络成本，别在它前后加重复取上游的动作。
+
+#### blocked>0：原因已经打在输出末尾，不要再取一次上游
+
+`wrote` 行**上方**有一段合并报告，专门把阻断原因搬进 tail 窗口：
+
+```text
+  blocked 1 skill(s); audit findings:
+    <skill-id>
+      [BLOCK] <rule> (<file>:<line>)
+      <命中的那行原文>
+      (N more blocking findings)
+```
+
+每个 skill 最多 8 条 `[BLOCK]`（各带命中行原文），最多列 5 个 skill；被截掉的部分仍在完整审计输出里（各 source 段落内），从 `$LOG` grep 取。报告的生成在 `src/agents/lock_update.py`（`blocking_findings` / `report_blocked`），正文只讲怎么读，别在别处复刻判读逻辑。
+
+拿这份报告定性：哪条规则、命中哪个文件的哪一行、命中的文本究竟是什么。是否属过宽规则误报见坑 11——**是误报就去 solo-skills 改规则精度并走它的三件套，不是就地放行、也不是删规则**。
+
+**不要为定性另建 ad-hoc clone**：多一次网络往返 + 一次全树审计扫描，还会在 `/tmp` 留下坑 6 那类「易被后续轮次误认为锁定 revision」的 checkout。报告不够用就从 `$LOG` 补上下文（`grep -nE '^\[BLOCK\]|^\[WARN' "$LOG"`），**不要重跑第 1 步**。
 
 ### 2. 判断内容是否真变（纯本地，不打网络）
 
@@ -37,6 +57,8 @@ changed_content=N changed_revision_only=M added=A removed=R
 ```
 
 revision / evidence / audit date 必然刷新，**content_hash 才是内容变化的信号**。`N=0` 就是纯重钉（上游只动了锁外文件，如 README、in-progress/），连下一步的下发都可以省。`added` / `removed` 非零说明条目集变了——上游改名或增删 skill，见坑 12：那是编目变更，要先改编目并给锁补种子条目。
+
+**输出一次读全**：逐条列表在计数行之前，锁内条目数十个时 `tail -40` 就会吃掉开头的「内容真变」项，逼人重跑一遍。要挑读就 `grep 'content+revision'`，别 `tail`。
 
 **本步不做上游验证**：`tree_hash == content_hash` 的断言与逐 layout 落地核对长在同一个 `verify` 调用里，而 layout 核对要求本机已下发，因此它属于下一步（下发之后）。在没有子集入口的前提下提前跑，等于白取一遍上游（坑 4）。
 
@@ -108,7 +130,7 @@ make skills-verify IDS=a,b VERBOSE=1     # 指定条目 + 打印干净项
 
 兜底（脚本不可用时手工验）：安装副本不是上游字节树（坑 5），不能拿 content_hash 直接对安装目录算哈希。自己 clone、checkout 到 lock 的 revision，用 `tree_hash` 对上游树，用 `diff -r` 对安装副本；上游侧多出的 `patches/`、`evals/`、`experience/`、`evolutions/`、`authoring/`、`tests/` 之外的任何东西、以及 `~/.agents` / `~/.claude` 副本正文与上游不一致，才算漂移。
 
-## 坑实录（自 2026-09-20 实战沉淀，2026-09-29 补 12–15）
+## 坑实录（自 2026-09-20 实战沉淀，2026-09-29 补 12–15，2026-09-30 补 16）
 
 坑 5 / 6 / 9 与下发失败定性已由 `src/agents/lock_verify.py` 自动分类，留在这里是为了脚本不可用时能手工复现，以及解释那些标签到底在说什么。
 
@@ -127,6 +149,7 @@ make skills-verify IDS=a,b VERBOSE=1     # 指定条目 + 打印干净项
 13. **first-party 迁出后，`~/.agents/skills/` 里的旧副本会挡住锁定部署**：迁出只搬仓库里的源，`defaults` 段要在共享 layout 装同名 skill 时才发现目标已有副本且身份不匹配，于是 `skills` 段报 stale owned、`defaults` 段报 without ownership，整个 sync 失败而 `~/.claude` / `~/.kiro` 已装好。先比对再处置：runtime bundle 由 `agents/runtime.yaml` 的 `excluded` ∪ 点开头文件决定，副本里多出的 `patches/`、`evolutions/` 等在上游 revision 里通常都有——`make skills-verify IDS=<id>` 的 `unowned` 行就是这些差异。备份改名到 skills 树之外（`~/.agents/stale-backups/`）后重跑 sync；留在 skills 树里即使是点开头也会被 agent 运行时扫出来当 skill。
 14. **`lock_verify.py` 的取上游必须走模块级 `_acquire`**：`src/agents` 是无 `__init__.py` 的命名空间包，`agents.third_party` 与 `third_party` 是两个模块对象，异常类不同身份，`except ThirdPartyLockError` 会静默漏过。新代码跟同目录邻居一样用扁平 import（`src` 与 `src/agents` 双插 sys.path，只为 `ensure_pyyaml`），别写 `from agents.x import`。
 15. **把下发/提交/推送当流程内步骤是自找的返工**：它们改的是本机安装产物与 git 历史，与「一份审计过的锁」这个交付物无关，却占了最贵的时间窗口和最不可逆的动作面。一轮真实执行里，未经要求的提交因把在制品和锁变更混进同一个 commit，又追加了一次 reset 重写历史的返工。判据：动作的授权来源必须是用户本轮的点名，不能是 skill 正文里「收尾遵循仓库惯例」这类含糊措辞。
+16. **截断步骤输出 = 证据永久丢失，代价是再取一次上游**：第 1 步的审计输出只活在 stdout 里——`_audit_skill` 只 `print(output)`，source 的 checkout 又是 `tempfile.TemporaryDirectory`、该 source 处理完即删，而 `AuditBlocked` 的异常消息原本只带 `exit <rc>`、不带命中内容。于是把 `make skills-lock-update` 直接接 `tail -60` 之后，想回答「到底为什么被阻断」就只剩一条路：重新 clone 上游 + 重跑全树审计——多一次网络往返、多一次大文件扫描，还在 `/tmp` 留下坑 6 那类易被后续轮次误认的 checkout，事后得手工清掉。已修：阻断原因经 `blocking_findings` / `report_blocked` 汇总后打在 `wrote` 行**之上**，tail 窗口内即可定性。仍要认两点：报告有上限（每 skill 8 条 `[BLOCK]`、最多列 5 个 skill），完整上下文只存在于整体留存的 stdout；以及**已经截断过就认赔，别拿重取上游来补**——先落盘、再挑读，是唯一正确顺序。同一模式在第 2 步的廉价版本是 `tail -40` 吃掉「内容真变」列表首行、被迫重跑。
 
 ## 边界
 
