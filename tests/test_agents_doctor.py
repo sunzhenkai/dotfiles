@@ -323,3 +323,49 @@ def test_planner_failure_does_not_stop_unrelated_checks(
 
     assert any(item.group == "env" and item.status == doctor.STATUS_FAIL for item in report.items)
     assert any(item.group == "skills" and item.id == "continued" and item.status == doctor.STATUS_PASS for item in report.items)
+
+
+def test_check_tools_detects_stale_and_valid_mise_shim(
+    tmp_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise_data = tmp_home / ".local" / "share" / "mise"
+    shims_dir = mise_data / "shims"
+    shims_dir.mkdir(parents=True, exist_ok=True)
+    stale_shim = shims_dir / "codex"
+    valid_shim = shims_dir / "pi"
+    real_pi = mise_data / "installs" / "node" / "24.22.1" / "bin" / "pi"
+    real_pi.parent.mkdir(parents=True, exist_ok=True)
+    for p in (stale_shim, valid_shim, real_pi):
+        p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        p.chmod(0o755)
+
+    monkeypatch.setenv("HOME", str(tmp_home))
+    monkeypatch.setenv("MISE_DATA_DIR", str(mise_data))
+    monkeypatch.setattr(
+        doctor.shutil,
+        "which",
+        lambda name: {"codex": str(stale_shim), "pi": str(valid_shim), "mise": "/usr/bin/mise"}.get(name),
+    )
+    monkeypatch.setattr(
+        doctor,
+        "run_cmd",
+        lambda cmd, timeout=15.0: (0, str(real_pi)) if cmd == ["mise", "which", "pi"] else (1, ""),
+    )
+
+    cat = SimpleNamespace(
+        tools={
+            "tools": {
+                "codex": {"command": "codex", "profiles": ["research"]},
+                "pi": {"command": "pi", "profiles": ["research"]},
+            }
+        }
+    )
+    report = _report()
+    doctor.check_tools(cat, report, "research")
+
+    codex_item = next(item for item in report.items if item.id == "codex")
+    pi_item = next(item for item in report.items if item.id == "pi")
+    assert codex_item.status == doctor.STATUS_FAIL
+    assert "失效 mise shim" in codex_item.message
+    assert pi_item.status == doctor.STATUS_PASS
+

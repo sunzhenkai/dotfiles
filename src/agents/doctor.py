@@ -121,8 +121,32 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _is_mise_shim(path: str) -> bool:
+    mise_data = os.environ.get("MISE_DATA_DIR") or str(
+        Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "mise"
+    )
+    shims_prefix = f"{mise_data.rstrip('/')}/shims/"
+    default_prefix = str(Path.home() / ".local" / "share" / "mise" / "shims") + "/"
+    return path.startswith(shims_prefix) or path.startswith(default_prefix) or "/mise/shims/" in path
+
+
+def resolve_tool_command(name: str) -> tuple[str, str]:
+    resolved = shutil.which(name)
+    if not resolved:
+        return "missing", ""
+    if _is_mise_shim(resolved):
+        if shutil.which("mise") is None:
+            return "stale_mise_shim", resolved
+        code, output = run_cmd(["mise", "which", name], timeout=5)
+        real_path = output.splitlines()[0].strip() if code == 0 and output else ""
+        if real_path and Path(real_path).is_file() and os.access(real_path, os.X_OK):
+            return "ok", real_path
+        return "stale_mise_shim", resolved
+    return "ok", resolved
+
+
 def cmd_exists(name: str) -> bool:
-    return shutil.which(name) is not None
+    return resolve_tool_command(name)[0] == "ok"
 
 
 def run_cmd(cmd: Sequence[str], timeout: float = 15.0) -> tuple[int, str]:
@@ -157,13 +181,22 @@ def check_tools(cat: Catalog, report: DoctorReport, profile: str) -> None:
         if profiles and profile not in profiles:
             continue
         command = meta.get("command") or name
-        if cmd_exists(command):
+        state, detail = resolve_tool_command(command)
+        if state == "ok":
             version = ""
             if meta.get("version_cmd"):
                 code, output = run_cmd(meta["version_cmd"], timeout=8)
                 if code == 0 and output:
                     version = " — " + output.splitlines()[0][:120]
             report.add("tools", name, STATUS_PASS, f"{command} 可用{version}")
+        elif state == "stale_mise_shim":
+            report.add(
+                "tools",
+                name,
+                STATUS_FAIL,
+                f"{command} 命中失效 mise shim ({detail})，当前活跃 node 未提供该命令",
+                "运行 dotf sdk -i 迁移旧 node 全局包，或重装对应 CLI",
+            )
         else:
             status = STATUS_FAIL if meta.get("required") else STATUS_WARN
             suffix = "" if status == STATUS_FAIL else "（可选）"
