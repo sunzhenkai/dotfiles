@@ -70,8 +70,7 @@ groups:
         optional: true
       - id: agent-docs
         optional: true
-      - id: project-patterns
-        optional: true
+      - project-patterns
       - id: role-review
         optional: true
 
