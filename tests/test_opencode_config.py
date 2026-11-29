@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 
@@ -158,3 +159,45 @@ def test_cli_rejects_llm_provider_switch_flags() -> None:
             continue
         assert result.returncode != 0, args
         assert "未知选项" in combined
+
+
+def test_install_opencode_deploys_ov_mcp_bridge_executable(tmp_home: Path) -> None:
+    r = _install(tmp_home)
+    assert r.returncode == 0, r.stdout + r.stderr
+    bridge = tmp_home / ".config" / "opencode" / "bin" / "ov-mcp-bridge.sh"
+    vendor_bridge = VENDOR / "bin" / "ov-mcp-bridge.sh"
+    assert bridge.is_file()
+    assert bridge.read_text(encoding="utf-8") == vendor_bridge.read_text(encoding="utf-8")
+    assert stat.S_IMODE(bridge.stat().st_mode) == 0o600
+
+
+def test_ov_mcp_bridge_has_no_private_endpoints_or_secrets() -> None:
+    text = (VENDOR / "bin" / "ov-mcp-bridge.sh").read_text(encoding="utf-8")
+    assert "example.com" not in text
+    assert "LNV_" not in text
+    assert not re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)
+    assert not re.search(r"\bsk-[A-Za-z0-9]{8,}\b", text)
+
+
+def test_ov_mcp_bridge_errors_without_url_or_token(tmp_path: Path) -> None:
+    bridge = VENDOR / "bin" / "ov-mcp-bridge.sh"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    no_url = subprocess.run(
+        ["bash", str(bridge)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert no_url.returncode != 0
+    assert "missing MCP endpoint URL" in no_url.stderr
+
+    no_token = subprocess.run(
+        ["bash", str(bridge), "--url", "http://example.com/mcp", "--var", "MISSING_TOKEN_VAR"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert no_token.returncode != 0
+    assert "missing token" in no_token.stderr

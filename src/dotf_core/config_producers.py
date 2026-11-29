@@ -137,6 +137,8 @@ def _opencode_factory(repo_root: Path):
         for path, content in sorted(context.source_files.items()):
             if path.startswith("agents/") and path.endswith(".md"):
                 outputs.append(ProducedFile(path, content))
+            elif path.startswith("bin/") and path.endswith(".sh"):
+                outputs.append(ProducedFile(path, content))
             elif path == "opencode.json":
                 source_doc = _json_object(content, label="OpenCode source")
         if source_doc is None:
