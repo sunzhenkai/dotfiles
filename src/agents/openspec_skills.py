@@ -234,7 +234,7 @@ def install_openspec_skills(
             for path in skills_root.iterdir()
             if path.is_dir() and (path / "SKILL.md").is_file()
         }
-    overlap = sorted(item for item in declared if item.startswith("openspec-"))
+    overlap = sorted(item for item in declared if item == "openspec" or item.startswith("openspec-"))
     if overlap:
         print(
             "error: first-party skills overlap OpenSpec CLI skills: " + ", ".join(overlap),

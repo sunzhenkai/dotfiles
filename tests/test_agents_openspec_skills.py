@@ -67,21 +67,22 @@ def test_missing_openspec_cli_skips_without_writes(
 
 def test_first_party_openspec_overlap_fails_closed(tmp_path: Path, tmp_home: Path) -> None:
     openspec_skills = _load("openspec_skills")
-    repo = _repo_with_runtime(tmp_path)
-    overlap = repo / "agents" / "skills" / "openspec-propose"
-    overlap.mkdir()
-    (overlap / "SKILL.md").write_text("---\nname: openspec-propose\ndescription: d\n---\n", encoding="utf-8")
-    destination = tmp_home / ".agents" / "skills"
-    assert (
-        openspec_skills.install_openspec_skills(
-            repo,
-            dest_root=destination,
-            generate=_fake_generate,
-            openspec=Path("/usr/bin/true"),
+    for skill_name in ("openspec-propose", "openspec"):
+        repo = _repo_with_runtime(tmp_path / skill_name)
+        overlap = repo / "agents" / "skills" / skill_name
+        overlap.mkdir()
+        (overlap / "SKILL.md").write_text(f"---\nname: {skill_name}\ndescription: d\n---\n", encoding="utf-8")
+        destination = tmp_home / skill_name / ".agents" / "skills"
+        assert (
+            openspec_skills.install_openspec_skills(
+                repo,
+                dest_root=destination,
+                generate=_fake_generate,
+                openspec=Path("/usr/bin/true"),
+            )
+            == 1
         )
-        == 1
-    )
-    assert not destination.exists()
+        assert not destination.exists()
 
 
 def test_installs_every_layout_through_managed_ownership(
@@ -209,7 +210,7 @@ def test_generate_uses_shared_agents_tool(tmp_path: Path) -> None:
     assert not (skills / ".openspec-target").exists()
     names = {path.name for path in skills.iterdir() if path.is_dir()}
     assert names
-    assert all(name.startswith("openspec-") for name in names)
+    assert all(name == "openspec" or name.startswith("openspec-") for name in names)
 
 
 def test_passthrough_keeps_allowed_tools(tmp_path: Path) -> None:
