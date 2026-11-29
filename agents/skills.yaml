@@ -68,8 +68,7 @@ groups:
       - way-to-fix
       - id: way-to-cr
         optional: true
-      - id: agent-docs
-        optional: true
+      - agent-docs
       - project-patterns
       - id: role-review
         optional: true
@@ -97,7 +96,8 @@ groups:
       # - wayfinder
       - id: wizard
         optional: true
-      - writing-for-agents
+      - id: writing-for-agents
+        optional: true
       - id: ask-matt
         optional: true
       - id: implement-spec
