@@ -831,7 +831,7 @@ skills:
       evidence: https://github.com/ibelick/ui-skills/commit/49289efa4ce27c3c174f9c90731c6ce4013830eb
   - id: ui-template-author
     source: https://github.com/sunzhenkai/ui-templates-skill
-    revision: ff1b286753380a869cc2d03e9ff4df3e93587867
+    revision: c1696325ca11c227da0ba019514bc5e003a5aff9
     subdirectory: skills/ui-template-author
     content_hash: ad53b7a5197713fbc6f4e769c94cd926971f68304f96d64ee163188b7e739495
     license:
@@ -840,12 +840,12 @@ skills:
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/ff1b286753380a869cc2d03e9ff4df3e93587867
+      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/c1696325ca11c227da0ba019514bc5e003a5aff9
   - id: ui-template-apply
     source: https://github.com/sunzhenkai/ui-templates-skill
-    revision: ff1b286753380a869cc2d03e9ff4df3e93587867
+    revision: c1696325ca11c227da0ba019514bc5e003a5aff9
     subdirectory: skills/ui-template-apply
     content_hash: e6a3a851b39043d00bddbf80dd6c867fb9ea5650f9d22caed932a46f509f1284
     license:
@@ -854,12 +854,12 @@ skills:
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/ff1b286753380a869cc2d03e9ff4df3e93587867
+      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/c1696325ca11c227da0ba019514bc5e003a5aff9
   - id: ui-template-design
     source: https://github.com/sunzhenkai/ui-templates-skill
-    revision: ff1b286753380a869cc2d03e9ff4df3e93587867
+    revision: c1696325ca11c227da0ba019514bc5e003a5aff9
     subdirectory: skills/ui-template-design
     content_hash: 6f64ea846729fc5c9416cf1bb0d386029ecb56af238c79d97482faa756043cdf
     license:
@@ -868,9 +868,9 @@ skills:
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/ff1b286753380a869cc2d03e9ff4df3e93587867
+      evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/c1696325ca11c227da0ba019514bc5e003a5aff9
   - id: ui-kit
     source: https://github.com/sunzhenkai/solo-skills
     revision: 2ad4e90a5de0b804bef45b29229c18b64b88f86b
