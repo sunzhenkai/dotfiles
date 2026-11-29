@@ -49,6 +49,8 @@ dotf init [--os <id>] [--profile <name>] [--list] [--dry-run] [--yes]
 dotf status [--profile <name>]           # 只读 L0 状态（fail-fast，见 references/check.md）
 dotf retry                               # 重试最近报告里的 failed 动作
 dotf update                              # 拉仓库更新，并提示后续同步命令
+dotf outdated [target...] [--all] [--offline] [--json]   # 只读检查包版本（排除 SDK）
+dotf upgrade [target...] [--check|--dry-run|--yes|--json] # 升级非 SDK 包（系统包不 sudo）
 dotf agents -ic                          # agent CLI + skills / 全局指令同步
 dotf agents -d [--deep] [--json]         # 诊断（--deep 跑 L1，--json 脱敏）
 dotf agents skill apply|remove <id|alias>

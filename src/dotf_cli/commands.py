@@ -15,6 +15,7 @@ from dotf_core import term
 
 from .errors import DotfError
 from .help_text import HELP_TEXT
+from .upgrade_cmd import cmd_outdated, cmd_upgrade  # noqa: F401
 from .runner import (
     Ctx,
     REPO_ROOT,

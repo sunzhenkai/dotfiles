@@ -18,6 +18,8 @@ HELP_TEXT = """dotf — Dotfiles 管理工具
   tui                         两区 TUI（需 TTY；无参数 dotf 仍是帮助）
   pull                        拉取 dotfiles 最新更新（保护性 pull）
   update                      拉取最新代码，并提示后续同步命令（agents/skills 等）
+  outdated [target...]        只读检查本机已装包与工具版本（自动排除 SDK）
+  upgrade [target...]         升级本机非 SDK 包与独立工具（--check / --dry-run / --yes）
   cd                          跳转到 dotfiles 目录（需 zsh wrapper）
   skills -c                   安装编目全部 skill（一手 + 锁定第三方 + OpenSpec）
   skills list                 列出编目已知 skill（按 group，标注 optional 与 alias）
@@ -66,6 +68,8 @@ agents 示例:
   dotf init --list            # 列出 profile
   dotf pull                   # 拉取更新
   dotf update                 # 拉取更新并提示后续同步命令
+  dotf outdated               # 只读检查可更新包与工具（排除 SDK）
+  dotf upgrade --dry-run      # 预览待升级项（排除 SDK 与系统包）
   dotf sdk -i                 # 安装 SDK
   dotf nvim -c                # 配置 nvim
   dotf nvim -d                # 诊断 nvim（L0）
