@@ -61,12 +61,16 @@ dotf tui                          # TUI manager：顶部 tab / 按键即跑 / �
 dotf init [--os <id>] [--profile <name>] [--yes] [--dry-run] [--list]
 dotf status [--profile <name>] [--json]
 dotf retry
+dotf outdated [target...] [--all] [--offline] [--json]
+dotf upgrade [target...] [--check] [--dry-run] [--yes] [--json]
 dotf pull | -h
 
 Commands:
   init              OS + 使用场景 profile 初始化（统一 planner）
   status            只读 L0 环境状态
   retry             重试最近报告中的 failed 动作
+  outdated          只读检查本机已装包与工具版本（自动排除 SDK）
+  upgrade           升级本机非 SDK 包与独立工具（系统包仅提示，不自动 sudo）
   tui               TTY 管理面；无参数 `dotf` 仍是帮助
   pull              Pull latest updates (with stash protection)
 
@@ -93,6 +97,8 @@ Confirm model:
 
 Examples:
   dotf pull
+  dotf outdated
+  dotf upgrade --dry-run
   dotf init --list
   dotf init --profile remote --dry-run
   dotf status --profile minimal

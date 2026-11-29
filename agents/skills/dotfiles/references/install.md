@@ -98,6 +98,18 @@ dotf agents -d --deep --json  # agents 深度诊断（脱敏 JSON）
 
 `dotf retry` 读最近一次执行报告，重建并重跑 failed 子计划。`failed-rollback` 状态的动作用它救不回来：保留 journal 与备份，人工恢复。
 
+### outdated / upgrade（版本检查与升级）
+
+```bash
+dotf outdated                    # 只读检查本机已装包与独立工具更新（自动排除 SDK）
+dotf outdated --all --offline    # 离线检查并列出全部条目（含 up-to-date / excluded）
+dotf upgrade --dry-run           # 预览待升级项
+dotf upgrade --yes               # 升级非 SDK 的 brew / npm / 独立工具
+```
+
+- 按本机实际安装与归属探测，未安装的后端/工具跳过；归属 `pacman`/`dpkg`/`rpm` 或非用户可写路径的工具仅展示版本与手动升级提示，不自动 `sudo`。
+- 严格排除 `sdk`、`golang`、`cpp-dev`、`mise`、`python*`、`node*`、`go`、`openjdk*`、`gcc*`、`llvm*`、`cmake` 等 SDK/运行时/编译器。
+
 ## 依赖
 
 `depends_on` 由 planner 拓扑排序，不用手装。例：`golang` → `sdk`，`senv`/`grepom`/`mdserve` → `golang`，`delta` → `git`。dry-run 计划里会展示完整依赖链。
