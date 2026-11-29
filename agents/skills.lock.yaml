@@ -271,7 +271,7 @@ skills:
       evidence: https://github.com/tt-a1i/archify/commit/b42e7d7fd769f47159b5894609b25201b4ce6064
   - id: code-review
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/code-review
     content_hash: 373733a7b851e6d1c9bcf50b426bce81316992697305e4e168b22cf9ea4da520
     license:
@@ -280,12 +280,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: codebase-design
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/codebase-design
     content_hash: 611e9c46e1646d10d4da2e729ac51936738c3372842aba1f03ee71e6c8a0eec8
     license:
@@ -294,12 +294,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: diagnosing-bugs
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/diagnosing-bugs
     content_hash: c643053437af69e5a678ba3ab1bd00c8a3792622bf341fa9599aa2e59b2f6c70
     license:
@@ -308,12 +308,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: domain-modeling
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/domain-modeling
     content_hash: 6e111122e48eb3e888b151d42371b6d3ff74536a48e7482e7c68bacf1a622211
     license:
@@ -322,9 +322,9 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: frontend-slides
     source: https://github.com/zarazhangrui/frontend-slides
     revision: 9906a34d640d2111f724544cbc50f7f130569ae1
@@ -341,7 +341,7 @@ skills:
       evidence: https://github.com/zarazhangrui/frontend-slides/commit/9906a34d640d2111f724544cbc50f7f130569ae1
   - id: grill-with-docs
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/grill-with-docs
     content_hash: 2842b0f4d49e3cf459695fcc6edb53f6e5b4b0684294549c795a22d595ab3c28
     license:
@@ -350,12 +350,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: grilling
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/grilling
     content_hash: 9a8058169b69f88bb00726df0bedc82603376ef88e3d92cc395d01a3cf196064
     license:
@@ -364,12 +364,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: implement
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/implement
     content_hash: 982c2c73258f5bc4dcb19a465d6376f7e9de7cae424fb52223ddc7afe0afa3eb
     license:
@@ -378,12 +378,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: research
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/research
     content_hash: a34681c2e4cf56d252d0360c50866411212a98395d58a2fc3005b4eff5fb8bb5
     license:
@@ -392,9 +392,9 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: senv-cli
     source: https://github.com/solo-kingdom/senv
     revision: 8854e787affb7d90e0d731498f7ff9cec738f944
@@ -411,7 +411,7 @@ skills:
       evidence: https://github.com/solo-kingdom/senv/commit/8854e787affb7d90e0d731498f7ff9cec738f944
   - id: setup-matt-pocock-skills
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/setup-matt-pocock-skills
     content_hash: 703f34472afa527e939b2315e33406e78fabf60359a67cb41ca5eabbaad2ed5a
     license:
@@ -420,9 +420,9 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: show-me
     source: https://github.com/humanlayer/skills
     revision: 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329
@@ -453,7 +453,7 @@ skills:
       evidence: https://github.com/Leonxlnx/taste-skill/commit/952435f63acece7d2fcb4b4d3c1786c1c43603e0
   - id: tdd
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/tdd
     content_hash: f7d500eb911bb92c110356eaed52cedd99c1ca4153fee36f90be85a6e6b2d7f4
     license:
@@ -462,12 +462,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: to-questionnaire
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/to-questionnaire
     content_hash: 8daca48cb94a8a4b6b27e9dc67a60f3456d23992a730249e3304e598575a6e07
     license:
@@ -476,12 +476,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: to-spec
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/to-spec
     content_hash: a0b74dac7279f8ebc05c7fc9e828653dc68383e687052a8fcdc55b235b8e3b13
     license:
@@ -490,26 +490,26 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: to-tickets
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/to-tickets
-    content_hash: aefdd9fe58bab89951ba5a804daa4270d69087891e5e34a4f36d95d0930236b5
+    content_hash: d00f46cbddae6783150288e333ce495d08e8283fc0174e73c3542860891a81ea
     license:
       spdx: MIT
       file: LICENSE
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: wait-what
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/wait-what
     content_hash: 001a93725419e3e064457eca558cb7bee4829b595065206f0f2f3a56ac846bbe
     license:
@@ -518,12 +518,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: wayfinder
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/wayfinder
     content_hash: e3fbb296c804daaa359fd0c822ff794a5cb359351149ae0740b71518239ea8a5
     license:
@@ -532,12 +532,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: wizard
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/wizard
     content_hash: 38148a221dd83cfb1ef1642ad300821a4568ed9f9a71987912d9610c7ee446ee
     license:
@@ -546,12 +546,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: writing-for-agents
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/writing-for-agents
     content_hash: 882629766494790a0088797e59751bf9ae91d0dc82be5edc112f53052ca6a05c
     license:
@@ -560,9 +560,9 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: ui-skills-root
     source: https://github.com/ibelick/ui-skills
     revision: 49289efa4ce27c3c174f9c90731c6ce4013830eb
@@ -579,7 +579,7 @@ skills:
       evidence: https://github.com/ibelick/ui-skills/commit/49289efa4ce27c3c174f9c90731c6ce4013830eb
   - id: ask-matt
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/ask-matt
     content_hash: c5d01a936f1aa689dcd3a6d24edf347e75d825c70f588eb1db29888052c99cc8
     license:
@@ -588,12 +588,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: implement-spec
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/implement-spec
     content_hash: 9690462529ea7af59461af64a4e9cca994a1409d00ac3f896ba35c5dcb4c4ca8
     license:
@@ -602,12 +602,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: improve-codebase-architecture
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/improve-codebase-architecture
     content_hash: eb943cb708ead4fcc7ec6b40478afd8d77487d582359e2af43b0d9bec4db1f22
     license:
@@ -616,12 +616,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: pr
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/pr
     content_hash: 922b6a405dba294b796611613b029f186b49b3fb14dc2e6b4af1a7259c816769
     license:
@@ -630,12 +630,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: prototype
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/prototype
     content_hash: b9ab0096f537f9dbdcd7d66a4980ea4597adf973a5edfc78063d38a21d87803a
     license:
@@ -644,12 +644,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: retro
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/retro
     content_hash: b8bfb2742cff3213186354ed8fb4b57d90ded7e36988071ec6be049a61200854
     license:
@@ -658,12 +658,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: triage
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/engineering/triage
     content_hash: e483db4130586db7756ecbfefa82745ac4b0794318a78a5a78b92361cfd53367
     license:
@@ -672,12 +672,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: grill-me
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/grill-me
     content_hash: 84ba18b1c397f02db727e24cbf7829b562fd2013263105b98c7f4ff2164c483b
     license:
@@ -686,12 +686,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: handoff
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/handoff
     content_hash: ea99ba9763bbf0a194db3bef6ebdeb02813f5e6aaf07870b3352743cf6e1a34d
     license:
@@ -700,12 +700,12 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: teach
     source: https://github.com/mattpocock/skills
-    revision: bbadaa631c37af594e5a05c9cefacd9956136b18
+    revision: 255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
     subdirectory: skills/productivity/teach
     content_hash: 059f695d5e71aabb6cad82ad5206e6f481ab627f499f779c5207d5ffcb91cd18
     license:
@@ -714,9 +714,9 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-11-28'
+      date: '2026-11-29'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/mattpocock/skills/commit/bbadaa631c37af594e5a05c9cefacd9956136b18
+      evidence: https://github.com/mattpocock/skills/commit/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777
   - id: baseline-ui
     source: https://github.com/ibelick/ui-skills
     revision: 49289efa4ce27c3c174f9c90731c6ce4013830eb
