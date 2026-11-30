@@ -82,7 +82,8 @@
 | `Ctrl+Shift+q` | 关闭当前标签 |
 | `Ctrl+Shift+]` / `[` | 下一标签 / 上一标签（部分键盘布局为 `Ctrl+Shift+right` / `left`） |
 | `Ctrl+Shift+w` | 关闭当前窗格 |
-| `Ctrl+Shift+c` / `Ctrl+Shift+v` | 复制 / 粘贴 |
+| `Ctrl+Shift+c` / `Ctrl+Shift+v` | 复制 / Smart Paste（文件或图片自动上传 OSS/S3 并粘贴 URL，普通文本走原生粘贴） |
+| `⌘+v` / `⌘+Shift+v`（macOS） | Smart Paste / 强制原生粘贴（`kitten smart_paste.py --raw`） |
 | `Ctrl+Shift+f2` | 编辑配置文件 |
 | `Ctrl+Shift+f5` | 重载配置 |
 | `Ctrl+Shift+f6` | 查看当前生效配置 |

@@ -1,0 +1,1054 @@
+#!/usr/bin/env python3
+"""Kitty Smart Paste Kitten.
+
+拦截粘贴快捷键与文件拖拽：
+- 剪贴板为普通文本，或未配置对象存储信息时，静默回退到 Kitty 原生粘贴。
+- 剪贴板为文件或截图/图片（或拖拽文件进入窗口）时，校验黑名单与体积上限后，
+  上传到 OSS/S3（兼容 S3v4 / rclone / ossutil），并将公网直链或 Presigned URL 写入当前窗口。
+
+配置优先级：KITTY_SMART_PASTE_* 环境变量 > ~/.config/kitty/smart_paste.toml > 默认值。
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime
+import fnmatch
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    tomllib = None  # type: ignore[assignment]
+
+try:
+    from kittens.tui.handler import result_handler
+except ImportError:  # 允许在非 Kitty Python 环境下执行 --worker 与单元测试
+    def result_handler(**_kwargs: Any):  # type: ignore[misc]
+        def _decorator(func: Any) -> Any:
+            return func
+
+        return _decorator
+
+
+ENV_PREFIX = "KITTY_SMART_PASTE_"
+SKIP_FILTER_ENV = "_KITTY_SMART_PASTE_SKIP_FILTER_UNTIL"
+DEFAULT_CONFIG_PATH = Path.home() / ".config" / "kitty" / "smart_paste.toml"
+DEFAULT_LOG_PATH = Path.home() / ".cache" / "kitty-smart-paste.log"
+EXTRA_BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local" / "bin"))
+
+IMAGE_MIME_EXTENSIONS = (
+    ("image/png", ".png"),
+    ("image/jpeg", ".jpg"),
+    ("image/webp", ".webp"),
+    ("image/gif", ".gif"),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class SmartPasteConfig:
+    enabled: bool = True
+    backend: str = "s3"
+    endpoint: str = ""
+    bucket: str = ""
+    region: str = ""
+    access_key_id: str = ""
+    access_key_secret: str = ""
+    session_token: str = ""
+    public_base_url: str = ""
+    prefix: str = "paste"
+    path_style: bool = False
+    presign_expires: int = 0
+    max_file_size_mb: float = 100.0
+    blocked_patterns: tuple[str, ...] = ()
+    upload_on_drop: bool = True
+    timeout: int = 60
+    rclone_remote: str = ""
+    ossutil_profile: str = ""
+    log_file: str = str(DEFAULT_LOG_PATH)
+
+    def resolved_region(self) -> str:
+        if self.region:
+            return self.region
+        inferred = infer_region_from_endpoint(self.endpoint)
+        return inferred or "us-east-1"
+
+    def is_configured(self) -> bool:
+        if not self.enabled:
+            return False
+        backend = self.backend.lower()
+        if backend == "s3":
+            return bool(
+                self.endpoint
+                and self.bucket
+                and self.access_key_id
+                and self.access_key_secret
+            )
+        if backend == "rclone":
+            return bool(self.rclone_remote and self.public_base_url)
+        if backend == "ossutil":
+            return bool(self.bucket and (self.public_base_url or self.endpoint))
+        return False
+
+
+@dataclasses.dataclass(frozen=True)
+class ClipboardItem:
+    path: str
+    is_temp: bool = False
+
+
+def infer_region_from_endpoint(endpoint: str) -> str:
+    """从常见 OSS/S3 Endpoint 推断 region（未显式配置时兜底）。"""
+    if not endpoint:
+        return ""
+    host = urllib.parse.urlparse(normalize_endpoint(endpoint)).hostname or ""
+    # 阿里云 OSS: oss-cn-hangzhou.aliyuncs.com / oss-cn-hangzhou-internal.aliyuncs.com
+    m = re.match(r"^(oss-[a-z0-9-]+?)(?:-internal)?\.aliyuncs\.com$", host)
+    if m:
+        return m.group(1)
+    # AWS S3: s3.us-east-1.amazonaws.com / s3-us-west-2.amazonaws.com
+    m = re.match(r"^s3[.-]([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$", host)
+    if m:
+        return m.group(1)
+    # Cloudflare R2
+    if host.endswith(".r2.cloudflarestorage.com"):
+        return "auto"
+    return ""
+
+
+def normalize_endpoint(endpoint: str) -> str:
+    ep = endpoint.strip().rstrip("/")
+    if ep and "://" not in ep:
+        ep = f"https://{ep}"
+    return ep
+
+
+def _parse_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _parse_int(value: Any, default: int) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return default
+
+
+def _parse_float(value: Any, default: float) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if value is None:
+        return default
+    try:
+        return float(str(value).strip())
+    except ValueError:
+        return default
+
+
+def _parse_patterns(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, (list, tuple)):
+        return tuple(str(item).strip() for item in value if str(item).strip())
+    raw = str(value).strip()
+    if not raw:
+        return ()
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+def _parse_simple_toml(text: str) -> dict[str, Any]:
+    """Python < 3.11 极简 TOML 解析器，支持字符串/布尔/数字/单行字符串数组。"""
+    root: dict[str, Any] = {}
+    current = root
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip().strip('"').strip("'")
+            current = root.setdefault(sec, {})
+            continue
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            continue
+        if val.startswith("[") and "]" in val:
+            inner = val[1 : val.index("]")]
+            items = [
+                part.strip().strip('"').strip("'")
+                for part in inner.split(",")
+                if part.strip().strip('"').strip("'")
+            ]
+            parsed: Any = items
+        elif val.startswith('"') or val.startswith("'"):
+            quote = val[0]
+            end = val.find(quote, 1)
+            parsed = val[1:end] if end != -1 else val.strip(quote)
+        else:
+            val = val.split("#", 1)[0].strip()
+            low = val.lower()
+            if low == "true":
+                parsed = True
+            elif low == "false":
+                parsed = False
+            elif re.fullmatch(r"-?\d+", val):
+                parsed = int(val)
+            elif re.fullmatch(r"-?\d+\.\d+", val):
+                parsed = float(val)
+            else:
+                parsed = val
+        current[key] = parsed
+    return root
+
+
+def _read_toml_file(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    raw = path.read_text(encoding="utf-8")
+    if tomllib is not None:
+        data = tomllib.loads(raw)
+    else:
+        data = _parse_simple_toml(raw)
+    if not isinstance(data, dict):
+        return {}
+    merged: dict[str, Any] = {}
+    for section in ("smart_paste", "s3", "oss", "rclone", "ossutil"):
+        sub = data.get(section)
+        if isinstance(sub, dict):
+            merged.update(sub)
+    for k, v in data.items():
+        if not isinstance(v, dict):
+            merged[k] = v
+    return merged
+
+
+def load_config(
+    env: dict[str, str] | None = None,
+    config_path: Path | None = None,
+) -> SmartPasteConfig:
+    """加载配置：环境变量 > 配置文件 > 默认值。"""
+    environ = env if env is not None else dict(os.environ)
+    cfg_path_raw = environ.get(f"{ENV_PREFIX}CONFIG", "").strip()
+    path = config_path or (Path(cfg_path_raw).expanduser() if cfg_path_raw else DEFAULT_CONFIG_PATH)
+
+    file_data: dict[str, Any] = {}
+    try:
+        file_data = _read_toml_file(path)
+    except Exception as exc:
+        log_error(f"读取配置文件失败 ({path}): {exc}")
+
+    def pick_str(key: str, default: str = "") -> str:
+        env_key = f"{ENV_PREFIX}{key.upper()}"
+        if env_key in environ and environ[env_key].strip() != "":
+            return environ[env_key].strip()
+        val = file_data.get(key)
+        if val is not None and str(val).strip() != "":
+            return str(val).strip()
+        return default
+
+    def pick_bool(key: str, default: bool) -> bool:
+        env_key = f"{ENV_PREFIX}{key.upper()}"
+        if env_key in environ and environ[env_key].strip() != "":
+            return _parse_bool(environ[env_key], default)
+        if key in file_data:
+            return _parse_bool(file_data[key], default)
+        return default
+
+    def pick_int(key: str, default: int) -> int:
+        env_key = f"{ENV_PREFIX}{key.upper()}"
+        if env_key in environ and environ[env_key].strip() != "":
+            return _parse_int(environ[env_key], default)
+        if key in file_data:
+            return _parse_int(file_data[key], default)
+        return default
+
+    def pick_float(key: str, default: float) -> float:
+        env_key = f"{ENV_PREFIX}{key.upper()}"
+        if env_key in environ and environ[env_key].strip() != "":
+            return _parse_float(environ[env_key], default)
+        if key in file_data:
+            return _parse_float(file_data[key], default)
+        return default
+
+    def pick_patterns(key: str) -> tuple[str, ...]:
+        env_key = f"{ENV_PREFIX}{key.upper()}"
+        if env_key in environ:
+            return _parse_patterns(environ[env_key])
+        if key in file_data:
+            return _parse_patterns(file_data[key])
+        return ()
+
+    return SmartPasteConfig(
+        enabled=pick_bool("enabled", True),
+        backend=pick_str("backend", "s3").lower(),
+        endpoint=normalize_endpoint(pick_str("endpoint", "")),
+        bucket=pick_str("bucket", ""),
+        region=pick_str("region", ""),
+        access_key_id=pick_str("access_key_id", ""),
+        access_key_secret=pick_str("access_key_secret", ""),
+        session_token=pick_str("session_token", ""),
+        public_base_url=pick_str("public_base_url", "").rstrip("/"),
+        prefix=pick_str("prefix", "paste").strip("/"),
+        path_style=pick_bool("path_style", False),
+        presign_expires=max(0, pick_int("presign_expires", 0)),
+        max_file_size_mb=max(0.0, pick_float("max_file_size_mb", 100.0)),
+        blocked_patterns=pick_patterns("blocked_patterns"),
+        upload_on_drop=pick_bool("upload_on_drop", True),
+        timeout=max(5, pick_int("timeout", 60)),
+        rclone_remote=pick_str("rclone_remote", "").rstrip("/"),
+        ossutil_profile=pick_str("ossutil_profile", ""),
+        log_file=str(Path(pick_str("log_file", str(DEFAULT_LOG_PATH))).expanduser()),
+    )
+
+
+def log_error(message: str, log_file: str | None = None) -> None:
+    target = Path(log_file or DEFAULT_LOG_PATH).expanduser()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{ts}] {message}\n")
+    except OSError:
+        pass
+
+
+def validate_upload_item(cfg: SmartPasteConfig, local_path: str) -> str | None:
+    """校验单个待上传文件，合规返回 None，被拦截返回原因。"""
+    if not os.path.isfile(local_path):
+        return f"文件不存在或不是普通文件: {local_path}"
+
+    if cfg.blocked_patterns:
+        basename_low = os.path.basename(local_path).lower()
+        full_low = local_path.lower()
+        for pattern in cfg.blocked_patterns:
+            pat_low = pattern.lower()
+            if fnmatch.fnmatchcase(basename_low, pat_low) or fnmatch.fnmatchcase(full_low, pat_low):
+                return f"命中黑名单规则 ({pattern}): {local_path}"
+
+    if cfg.max_file_size_mb > 0:
+        max_bytes = int(cfg.max_file_size_mb * 1024 * 1024)
+        size = os.path.getsize(local_path)
+        if size > max_bytes:
+            size_mb = size / (1024 * 1024)
+            return f"文件体积 {size_mb:.2f}MB 超过上限 {cfg.max_file_size_mb:g}MB: {local_path}"
+
+    return None
+
+
+def find_executable(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in EXTRA_BIN_DIRS:
+        candidate = os.path.join(directory, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def parse_uri_list(raw: str) -> list[str]:
+    """解析 text/uri-list，返回存在的本地文件路径列表。"""
+    paths: list[str] = []
+    for line in raw.splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        parsed = urllib.parse.urlparse(entry)
+        if parsed.scheme != "file":
+            continue
+        local_path = urllib.parse.unquote(parsed.path)
+        if local_path and os.path.isfile(local_path):
+            paths.append(local_path)
+    return paths
+
+
+def parse_dropped_file_paths(text: str) -> list[str]:
+    """解析拖拽进 Kitty 窗口的文本，仅当全部 token 均为存在的本地绝对文件路径时返回列表。"""
+    stripped = text.strip()
+    if not stripped:
+        return []
+
+    # 1. 若每行都是 file:// URI，直接按 URI 列表解析
+    lines = [ln.strip() for ln in stripped.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if lines and all(ln.startswith("file://") for ln in lines):
+        paths = parse_uri_list(stripped)
+        return paths if len(paths) == len(lines) else []
+
+    # 2. 按 shell token 解析（兼容 Kitty 拖拽自动加引号/反斜杠转义与多文件空格/换行分隔）
+    try:
+        tokens = shlex.split(stripped)
+    except ValueError:
+        return []
+    if not tokens:
+        return []
+
+    resolved: list[str] = []
+    for token in tokens:
+        candidate = token
+        if candidate.startswith("file://"):
+            parsed = urllib.parse.urlparse(candidate)
+            candidate = urllib.parse.unquote(parsed.path)
+        if not os.path.isabs(candidate) or not os.path.isfile(candidate):
+            return []
+        resolved.append(candidate)
+    return resolved
+
+
+def _get_clipboard_files_macos() -> list[str]:
+    """macOS: 检测 Finder 复制的单文件或多文件。"""
+    jxa = (
+        'ObjC.import("AppKit");'
+        "const pb = $.NSPasteboard.generalPasteboard;"
+        "const urls = pb.readObjectsForClasses_options_([$.NSURL], $({NSPasteboardURLReadingFileURLsOnlyKey: true}));"
+        "const out = [];"
+        "if (urls) { for (let i = 0; i < urls.count; i++) { out.push(ObjC.unwrap(urls.objectAtIndex(i).path)); } }"
+        "JSON.stringify(out);"
+    )
+    res = subprocess.run(
+        ["osascript", "-l", "JavaScript", "-e", jxa],
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        try:
+            raw_list = json.loads(res.stdout.strip())
+            if isinstance(raw_list, list):
+                files = [p for p in raw_list if isinstance(p, str) and os.path.isfile(p)]
+                if files:
+                    return files
+        except json.JSONDecodeError:
+            pass
+
+    res = subprocess.run(
+        ["osascript", "-e", "POSIX path of (the clipboard as «class furl»)"],
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    if res.returncode == 0:
+        path = res.stdout.strip()
+        if path and os.path.isfile(path):
+            return [path]
+    return []
+
+
+def _get_clipboard_image_macos() -> str | None:
+    pngpaste = find_executable("pngpaste")
+    if not pngpaste:
+        return None
+    tmp_path = os.path.join(tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}.png")
+    res = subprocess.run([pngpaste, tmp_path], capture_output=True, timeout=5)
+    if res.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+        return tmp_path
+    if os.path.exists(tmp_path):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    return None
+
+
+def _detect_linux_wayland() -> list[ClipboardItem]:
+    wl_paste = find_executable("wl-paste")
+    if not wl_paste:
+        return []
+    res = subprocess.run([wl_paste, "--list-types"], capture_output=True, text=True, timeout=3)
+    if res.returncode != 0:
+        return []
+    types = {line.strip() for line in res.stdout.splitlines() if line.strip()}
+    if "text/uri-list" in types:
+        uri_res = subprocess.run(
+            [wl_paste, "--no-newline", "-t", "text/uri-list"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if uri_res.returncode == 0:
+            files = parse_uri_list(uri_res.stdout)
+            if files:
+                return [ClipboardItem(path=p, is_temp=False) for p in files]
+    for mime, ext in IMAGE_MIME_EXTENSIONS:
+        if mime in types:
+            img_res = subprocess.run([wl_paste, "-t", mime], capture_output=True, timeout=5)
+            if img_res.returncode == 0 and img_res.stdout:
+                tmp_path = os.path.join(
+                    tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
+                )
+                Path(tmp_path).write_bytes(img_res.stdout)
+                return [ClipboardItem(path=tmp_path, is_temp=True)]
+    return []
+
+
+def _detect_linux_x11() -> list[ClipboardItem]:
+    xclip = find_executable("xclip")
+    if not xclip:
+        return []
+    res = subprocess.run(
+        [xclip, "-selection", "clipboard", "-t", "TARGETS", "-o"],
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    if res.returncode != 0:
+        return []
+    types = {line.strip() for line in res.stdout.splitlines() if line.strip()}
+    if "text/uri-list" in types:
+        uri_res = subprocess.run(
+            [xclip, "-selection", "clipboard", "-t", "text/uri-list", "-o"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if uri_res.returncode == 0:
+            files = parse_uri_list(uri_res.stdout)
+            if files:
+                return [ClipboardItem(path=p, is_temp=False) for p in files]
+    for mime, ext in IMAGE_MIME_EXTENSIONS:
+        if mime in types:
+            img_res = subprocess.run(
+                [xclip, "-selection", "clipboard", "-t", mime, "-o"],
+                capture_output=True,
+                timeout=5,
+            )
+            if img_res.returncode == 0 and img_res.stdout:
+                tmp_path = os.path.join(
+                    tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
+                )
+                Path(tmp_path).write_bytes(img_res.stdout)
+                return [ClipboardItem(path=tmp_path, is_temp=True)]
+    return []
+
+
+def detect_clipboard_items(
+    platform: str | None = None,
+    env: dict[str, str] | None = None,
+) -> list[ClipboardItem]:
+    """检测剪贴板中的文件或图片，返回待上传条目；纯文本返回空列表。"""
+    plat = platform or sys.platform
+    environ = env if env is not None else dict(os.environ)
+    try:
+        if plat == "darwin":
+            files = _get_clipboard_files_macos()
+            if files:
+                return [ClipboardItem(path=p, is_temp=False) for p in files]
+            img = _get_clipboard_image_macos()
+            if img:
+                return [ClipboardItem(path=img, is_temp=True)]
+            return []
+        if plat.startswith("linux"):
+            if environ.get("WAYLAND_DISPLAY"):
+                items = _detect_linux_wayland()
+                if items:
+                    return items
+            if environ.get("DISPLAY"):
+                return _detect_linux_x11()
+            return []
+    except Exception as exc:
+        log_error(f"剪贴板检测失败: {exc}")
+    return []
+
+
+def build_object_key(
+    local_path: str,
+    prefix: str = "paste",
+    now: datetime.datetime | None = None,
+    token: str | None = None,
+) -> str:
+    """生成对象键：<prefix>/<YYYYMMDD>/<128-bit URL 安全随机串><ext>。"""
+    ext = os.path.splitext(local_path)[1].lower()
+    dt = now or datetime.datetime.now(datetime.timezone.utc)
+    rand = token or secrets.token_urlsafe(16)
+    rel = f"{dt.strftime('%Y%m%d')}/{rand}{ext}"
+    clean_prefix = prefix.strip("/")
+    return f"{clean_prefix}/{rel}" if clean_prefix else rel
+
+
+def _hmac_sha256(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _signing_key(secret_key: str, date_stamp: str, region: str) -> bytes:
+    k_date = _hmac_sha256(f"AWS4{secret_key}".encode("utf-8"), date_stamp)
+    k_region = _hmac_sha256(k_date, region)
+    k_service = _hmac_sha256(k_region, "s3")
+    return _hmac_sha256(k_service, "aws4_request")
+
+
+def build_s3_presigned_get_url(
+    cfg: SmartPasteConfig,
+    object_key: str,
+    expires: int | None = None,
+    now: datetime.datetime | None = None,
+) -> str:
+    """使用 S3 SigV4 本地离线签发带过期时间的 Presigned GET URL（适用于私有 Bucket）。"""
+    ttl = cfg.presign_expires if expires is None else expires
+    if ttl <= 0:
+        raise ValueError("presign_expires 必须为正整数")
+
+    clean_key = object_key.lstrip("/")
+    quoted_key = urllib.parse.quote(clean_key, safe="/-_.~")
+
+    if cfg.public_base_url:
+        parsed_pub = urllib.parse.urlparse(normalize_endpoint(cfg.public_base_url))
+        scheme = parsed_pub.scheme or "https"
+        host = parsed_pub.netloc
+        base_path = parsed_pub.path.rstrip("/")
+        canonical_uri = f"{base_path}/{quoted_key}" if base_path else f"/{quoted_key}"
+    else:
+        parsed_ep = urllib.parse.urlparse(normalize_endpoint(cfg.endpoint))
+        scheme = parsed_ep.scheme or "https"
+        netloc = parsed_ep.netloc
+        if not netloc:
+            raise ValueError(f"无效 endpoint: {cfg.endpoint}")
+        if cfg.path_style:
+            host = netloc
+            canonical_uri = f"/{urllib.parse.quote(cfg.bucket, safe='-_.~')}/{quoted_key}"
+        else:
+            host = f"{cfg.bucket}.{netloc}"
+            canonical_uri = f"/{quoted_key}"
+
+    dt = now or datetime.datetime.now(datetime.timezone.utc)
+    amz_date = dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = dt.strftime("%Y%m%d")
+    region = cfg.resolved_region()
+    credential_scope = f"{date_stamp}/{region}/s3/aws4_request"
+
+    query_params: list[tuple[str, str]] = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", f"{cfg.access_key_id}/{credential_scope}"),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(ttl)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    if cfg.session_token:
+        query_params.append(("X-Amz-Security-Token", cfg.session_token))
+    query_params.sort(key=lambda kv: kv[0])
+
+    canonical_query = "&".join(
+        f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(v, safe='-_.~')}"
+        for k, v in query_params
+    )
+    canonical_request = "\n".join(
+        [
+            "GET",
+            canonical_uri,
+            canonical_query,
+            f"host:{host}\n",
+            "host",
+            "UNSIGNED-PAYLOAD",
+        ]
+    )
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            credential_scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+    k_signing = _signing_key(cfg.access_key_secret, date_stamp, region)
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    return f"{scheme}://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}"
+
+
+def build_s3_put_request(
+    cfg: SmartPasteConfig,
+    object_key: str,
+    payload: bytes,
+    content_type: str = "application/octet-stream",
+    now: datetime.datetime | None = None,
+) -> tuple[str, dict[str, str], str]:
+    """构造 S3 SigV4 PUT 请求，返回 (request_url, headers, result_url)。"""
+    parsed = urllib.parse.urlparse(normalize_endpoint(cfg.endpoint))
+    scheme = parsed.scheme or "https"
+    netloc = parsed.netloc
+    if not netloc:
+        raise ValueError(f"无效 endpoint: {cfg.endpoint}")
+
+    clean_key = object_key.lstrip("/")
+    quoted_key = urllib.parse.quote(clean_key, safe="/-_.~")
+
+    if cfg.path_style:
+        host = netloc
+        canonical_uri = f"/{urllib.parse.quote(cfg.bucket, safe='-_.~')}/{quoted_key}"
+    else:
+        host = f"{cfg.bucket}.{netloc}"
+        canonical_uri = f"/{quoted_key}"
+
+    request_url = f"{scheme}://{host}{canonical_uri}"
+    dt = now or datetime.datetime.now(datetime.timezone.utc)
+    if cfg.presign_expires > 0:
+        result_url = build_s3_presigned_get_url(cfg, object_key, now=dt)
+    elif cfg.public_base_url:
+        result_url = f"{cfg.public_base_url.rstrip('/')}/{quoted_key}"
+    else:
+        result_url = request_url
+
+    amz_date = dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = dt.strftime("%Y%m%d")
+    region = cfg.resolved_region()
+    payload_hash = hashlib.sha256(payload).hexdigest()
+
+    sign_headers: dict[str, str] = {
+        "content-type": content_type,
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    if cfg.session_token:
+        sign_headers["x-amz-security-token"] = cfg.session_token
+
+    sorted_keys = sorted(sign_headers.keys())
+    canonical_headers = "".join(f"{k}:{sign_headers[k]}\n" for k in sorted_keys)
+    signed_headers = ";".join(sorted_keys)
+
+    canonical_request = "\n".join(
+        [
+            "PUT",
+            canonical_uri,
+            "",
+            canonical_headers,
+            signed_headers,
+            payload_hash,
+        ]
+    )
+    credential_scope = f"{date_stamp}/{region}/s3/aws4_request"
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            credential_scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+
+    k_signing = _signing_key(cfg.access_key_secret, date_stamp, region)
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    headers = {
+        "Content-Type": content_type,
+        "Host": host,
+        "X-Amz-Content-Sha256": payload_hash,
+        "X-Amz-Date": amz_date,
+        "Authorization": (
+            f"AWS4-HMAC-SHA256 Credential={cfg.access_key_id}/{credential_scope}, "
+            f"SignedHeaders={signed_headers}, Signature={signature}"
+        ),
+    }
+    if cfg.session_token:
+        headers["X-Amz-Security-Token"] = cfg.session_token
+
+    return request_url, headers, result_url
+
+
+def _upload_via_s3(cfg: SmartPasteConfig, local_path: str, object_key: str) -> str:
+    payload = Path(local_path).read_bytes()
+    content_type = mimetypes.guess_type(local_path)[0] or "application/octet-stream"
+    request_url, headers, result_url = build_s3_put_request(
+        cfg=cfg,
+        object_key=object_key,
+        payload=payload,
+        content_type=content_type,
+    )
+    req = urllib.request.Request(request_url, data=payload, headers=headers, method="PUT")
+    with urllib.request.urlopen(req, timeout=cfg.timeout) as resp:
+        if resp.status < 200 or resp.status >= 300:
+            raise RuntimeError(f"S3 PUT 返回 HTTP {resp.status}")
+    return result_url
+
+
+def _upload_via_rclone(cfg: SmartPasteConfig, local_path: str, object_key: str) -> str:
+    rclone = find_executable("rclone")
+    if not rclone:
+        raise RuntimeError("未找到 rclone 可执行文件")
+    target = f"{cfg.rclone_remote}/{object_key}"
+    res = subprocess.run([rclone, "copyto", local_path, target], capture_output=True, text=True, timeout=cfg.timeout)
+    if res.returncode != 0:
+        raise RuntimeError(f"rclone copyto 失败: {res.stderr.strip()}")
+    quoted_key = urllib.parse.quote(object_key.lstrip("/"), safe="/-_.~")
+    return f"{cfg.public_base_url.rstrip('/')}/{quoted_key}"
+
+
+def _upload_via_ossutil(cfg: SmartPasteConfig, local_path: str, object_key: str) -> str:
+    ossutil = find_executable("ossutil")
+    if not ossutil:
+        raise RuntimeError("未找到 ossutil 可执行文件")
+    target = f"oss://{cfg.bucket}/{object_key}"
+    cmd = [ossutil, "cp", local_path, target]
+    if cfg.ossutil_profile:
+        cmd.extend(["--profile", cfg.ossutil_profile])
+    if cfg.endpoint:
+        cmd.extend(["--endpoint", cfg.endpoint])
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=cfg.timeout)
+    if res.returncode != 0:
+        raise RuntimeError(f"ossutil cp 失败: {res.stderr.strip()}")
+    quoted_key = urllib.parse.quote(object_key.lstrip("/"), safe="/-_.~")
+    if cfg.public_base_url:
+        return f"{cfg.public_base_url.rstrip('/')}/{quoted_key}"
+    parsed = urllib.parse.urlparse(normalize_endpoint(cfg.endpoint))
+    scheme = parsed.scheme or "https"
+    return f"{scheme}://{cfg.bucket}.{parsed.netloc}/{quoted_key}"
+
+
+def upload_file(cfg: SmartPasteConfig, local_path: str) -> str:
+    reason = validate_upload_item(cfg, local_path)
+    if reason:
+        raise ValueError(reason)
+    object_key = build_object_key(local_path, prefix=cfg.prefix)
+    backend = cfg.backend.lower()
+    if backend == "s3":
+        return _upload_via_s3(cfg, local_path, object_key)
+    if backend == "rclone":
+        return _upload_via_rclone(cfg, local_path, object_key)
+    if backend == "ossutil":
+        return _upload_via_ossutil(cfg, local_path, object_key)
+    raise ValueError(f"不支持的上传后端: {cfg.backend}")
+
+
+def _cleanup_items(items: list[ClipboardItem]) -> None:
+    for item in items:
+        if item.is_temp and os.path.exists(item.path):
+            try:
+                os.remove(item.path)
+            except OSError:
+                pass
+
+
+def mark_skip_paste_filter(duration_seconds: float = 0.5) -> None:
+    """在 Kitty 主进程中短时标记跳过 paste-actions.py 的拖拽拦截，避免普通文本路径被误上传。"""
+    os.environ[SKIP_FILTER_ENV] = str(time.monotonic() + duration_seconds)
+
+
+def should_skip_paste_filter() -> bool:
+    raw = os.environ.get(SKIP_FILTER_ENV, "")
+    if not raw:
+        return False
+    try:
+        until = float(raw)
+    except ValueError:
+        return False
+    if time.monotonic() <= until:
+        os.environ.pop(SKIP_FILTER_ENV, None)
+        return True
+    os.environ.pop(SKIP_FILTER_ENV, None)
+    return False
+
+
+def filter_dropped_paste(text: str) -> str:
+    """供 paste-actions.py 调用：将拖拽入窗的本地文件上传并替换为 URL。"""
+    if should_skip_paste_filter():
+        return text
+
+    cfg = load_config()
+    if not cfg.upload_on_drop or not cfg.is_configured():
+        return text
+
+    paths = parse_dropped_file_paths(text)
+    if not paths:
+        return text
+
+    for path in paths:
+        reason = validate_upload_item(cfg, path)
+        if reason:
+            log_error(f"拖拽上传已拦截: {reason}", cfg.log_file)
+            return text
+
+    try:
+        urls = [upload_file(cfg, path) for path in paths]
+        return " ".join(urls) if urls else text
+    except Exception as exc:
+        log_error(f"拖拽上传失败，回退原路径: {exc}", cfg.log_file)
+        return text
+
+
+def _resolve_listen_on() -> str:
+    listen_on = os.environ.get("KITTY_LISTEN_ON", "").strip()
+    if listen_on:
+        return listen_on
+    try:
+        from kitty.fast_data_types import get_options  # type: ignore[import-not-found]
+
+        opt = getattr(get_options(), "listen_on", "") or ""
+        if opt and opt != "none":
+            return opt.replace("{kitty_pid}", str(os.getpid()))
+    except Exception:
+        pass
+    return ""
+
+
+def _send_text_to_window(listen_on: str, window_id: int, text: str) -> bool:
+    kitten = find_executable("kitten")
+    if kitten:
+        cmd = [
+            kitten,
+            "@",
+            "--to",
+            listen_on,
+            "send-text",
+            "--match",
+            f"id:{window_id}",
+            "--",
+            text,
+        ]
+    else:
+        kitty = find_executable("kitty")
+        if not kitty:
+            return False
+        cmd = [
+            kitty,
+            "@",
+            "--to",
+            listen_on,
+            "send-text",
+            "--match",
+            f"id:{window_id}",
+            "--",
+            text,
+        ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    return res.returncode == 0
+
+
+def _run_worker(window_id: int, listen_on: str, payload_json: str) -> int:
+    cfg = load_config()
+    raw_items = json.loads(payload_json)
+    items = [ClipboardItem(path=entry["path"], is_temp=bool(entry.get("is_temp"))) for entry in raw_items]
+    try:
+        urls: list[str] = []
+        for item in items:
+            urls.append(upload_file(cfg, item.path))
+        if urls:
+            ok = _send_text_to_window(listen_on, window_id, " ".join(urls))
+            if not ok:
+                log_error(f"回写终端窗口失败 (window={window_id}, to={listen_on})", cfg.log_file)
+                return 1
+        return 0
+    except Exception as exc:
+        log_error(f"后台上传失败: {exc}", cfg.log_file)
+        return 1
+    finally:
+        _cleanup_items(items)
+
+
+def main(args: list[str]) -> None:
+    pass
+
+
+@result_handler(no_ui=True)
+def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any) -> None:
+    w = boss.window_id_map.get(target_window_id)
+    if w is None:
+        return
+
+    # 强制原生粘贴模式（如 map cmd+shift+v kitten smart_paste.py --raw）
+    if "--raw" in args:
+        mark_skip_paste_filter()
+        w.paste_from_clipboard()
+        return
+
+    cfg = load_config()
+    if not cfg.is_configured():
+        mark_skip_paste_filter()
+        w.paste_from_clipboard()
+        return
+
+    items = detect_clipboard_items()
+    if not items:
+        mark_skip_paste_filter()
+        w.paste_from_clipboard()
+        return
+
+    # 启动上传前先过黑名单与体积上限校验，任一不合规直接回退原生粘贴
+    for item in items:
+        reason = validate_upload_item(cfg, item.path)
+        if reason:
+            log_error(f"粘贴上传已拦截: {reason}", cfg.log_file)
+            _cleanup_items(items)
+            mark_skip_paste_filter()
+            w.paste_from_clipboard()
+            return
+
+    listen_on = _resolve_listen_on()
+    if listen_on and (find_executable("kitten") or find_executable("kitty")):
+        payload = json.dumps([dataclasses.asdict(item) for item in items])
+        try:
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    os.path.abspath(__file__),
+                    "--worker",
+                    "--window-id",
+                    str(target_window_id),
+                    "--listen-on",
+                    listen_on,
+                    "--items",
+                    payload,
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return
+        except Exception as exc:
+            log_error(f"启动后台上传进程失败，回退同步上传: {exc}", cfg.log_file)
+
+    try:
+        urls = [upload_file(cfg, item.path) for item in items]
+        if urls:
+            w.paste_bytes(" ".join(urls).encode("utf-8"))
+            return
+    except Exception as exc:
+        log_error(f"同步上传失败，回退原生粘贴: {exc}", cfg.log_file)
+    finally:
+        _cleanup_items(items)
+
+    mark_skip_paste_filter()
+    w.paste_from_clipboard()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Kitty Smart Paste background worker")
+    parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--window-id", type=int, required=False)
+    parser.add_argument("--listen-on", type=str, default="")
+    parser.add_argument("--items", type=str, default="[]")
+    ns = parser.parse_args()
+    if ns.worker and ns.window_id is not None:
+        raise SystemExit(_run_worker(ns.window_id, ns.listen_on, ns.items))
