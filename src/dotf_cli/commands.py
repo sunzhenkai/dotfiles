@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -73,6 +74,143 @@ def cmd_status(ctx: Ctx, argv: list[str]) -> int:
     print(header, file=sys.stderr if ctx.json else sys.stdout)
     plan_and_run(ctx, "doctor", profile=usage_profile)
     return 0
+
+
+_CONFIG_USAGE = """用法: dotf config [--check|--apply] [选项...]
+
+对已部署的模块配置做声明式对账（复用 config plan，只读检查不写文件）。
+默认只检查目标已存在的模块，避免给未使用的模块凭空生成配置。
+
+  --check             只读对账（默认）；漂移是会话数据，不是命令失败
+  --apply             只对 drift 模块执行 config；conflict/error 模块跳过并报非零
+  --migrate-links     apply 时也处理旧软链 → 当前 copy 策略的迁移项（默认跳过）
+  --modules a,b       只检查指定模块（可重复；显式模块即使目标不存在也检查）
+  --all               同时报告目标不存在的模块（默认跳过）
+  --format FORMAT     table（默认）/ tsv / json；tsv 行首为 CONFIGDRIFT
+  --json              等价 --format json
+  --yes, -y           apply 时非交互确认；也可放在 config 前作为全局参数
+  --dry-run           apply 只生成执行计划，不写配置
+"""
+
+
+def cmd_config(ctx: Ctx, argv: list[str]) -> int:
+    apply_mode = False
+    include_absent = False
+    migrate_links = False
+    names: list[str] = []
+    fmt = "json" if ctx.json else "table"
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in HELP:
+            print(_CONFIG_USAGE)
+            return 0
+        if arg == "--check":
+            apply_mode = False
+        elif arg == "--apply":
+            apply_mode = True
+        elif arg == "--all":
+            include_absent = True
+        elif arg == "--migrate-links":
+            migrate_links = True
+        elif arg in ("--yes", "-y"):
+            ctx.yes = True
+        elif arg == "--dry-run":
+            ctx.dry_run = True
+        elif arg == "--json":
+            fmt = "json"
+        elif arg in ("--modules", "--format"):
+            i += 1
+            if i >= len(argv):
+                raise DotfError("usage", f"错误: {arg} 需要参数")
+            if arg == "--modules":
+                names.extend(x.strip() for x in argv[i].split(",") if x.strip())
+            else:
+                fmt = argv[i]
+        else:
+            raise DotfError("usage", f"错误: config 不接受参数 '{arg}'\n{_CONFIG_USAGE}")
+        i += 1
+    if fmt not in {"table", "tsv", "json"}:
+        raise DotfError("usage", f"错误: 未知输出格式 '{fmt}'（table/tsv/json）")
+
+    from dotf_core.config_audit import (
+        audit_config_modules,
+        audit_entries,
+        clean_detail,
+    )
+    from dotf_core.config_deploy import ConfigDeployError
+    from dotf_core.schemas import SchemaError
+
+    try:
+        audits = audit_config_modules(
+            repo_root=REPO_ROOT,
+            home=os.environ.get("HOME", str(Path.home())),
+            names=names,
+            include_absent=include_absent,
+        )
+    except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
+        raise DotfError("env", f"配置对账初始化失败: {exc}") from exc
+    entries = list(audit_entries(audits))
+
+    if fmt == "tsv":
+        for entry in entries:
+            print("\t".join((
+                "CONFIGDRIFT",
+                entry["module"],
+                entry["path"],
+                entry["state"],
+                clean_detail(entry["detail"]),
+            )))
+    elif fmt == "json":
+        print(json.dumps({"ok": not any(a.status == "error" for a in audits),
+                          "modules": entries}, ensure_ascii=False, indent=2))
+    else:
+        included = [a for a in audits if a.status != "skipped"]
+        skipped = len(audits) - len(included)
+        drifted = [a for a in included if a.status != "unchanged"]
+        print(
+            f"模块配置对账 · 检查 {len(included)} 个 · 待同步 {len(drifted)} 个 · "
+            f"跳过 {skipped} 个（目标不存在）"
+        )
+        by_module = {name: [e for e in entries if e["module"] == name]
+                     for name in {a.name for a in included}}
+        home = str(Path.home())
+        icons = {"unchanged": "✓", "changed": "~", "migration": "→",
+                 "conflict": "!", "error": "✗"}
+        for audit in included:
+            target = audit.target
+            if target.startswith(home + os.sep):
+                target = "~" + target[len(home):]
+            print(f"{icons.get(audit.status, '?')} {audit.name:<14} {audit.status:<10} {target}")
+            for entry in by_module.get(audit.name, []):
+                if entry["path"] == "(module)":
+                    if entry["detail"]:
+                        print(f"    {clean_detail(entry['detail'])}")
+                    continue
+                print(f"    {entry['state']:<10} {entry['path']}  {clean_detail(entry['detail'])}")
+
+    errors = [a for a in audits if a.status == "error"]
+    if not apply_mode:
+        return 1 if errors else 0
+
+    conflicts = [a.name for a in audits if a.status == "conflict"]
+    migrations = [a.name for a in audits if a.status == "migration"]
+    if errors:
+        print("跳过对账失败模块: " + "; ".join(f"{a.name}: {a.message}" for a in errors))
+    if conflicts:
+        print("跳过冲突模块（需人工处理）: " + ", ".join(conflicts))
+    if migrations and not migrate_links:
+        print("跳过旧软链迁移模块（--migrate-links 才处理）: " + ", ".join(migrations))
+    changed = [a.name for a in audits if a.status == "changed"]
+    if migrate_links:
+        changed.extend(migrations)
+    skipped = bool(errors or conflicts or (migrations and not migrate_links))
+    if not changed:
+        print("✓ 没有可应用的模块配置漂移")
+        return 1 if skipped else 0
+    print("将对漂移模块执行 config: " + ", ".join(changed))
+    plan_and_run(ctx, "config", modules_csv=",".join(changed))
+    return 1 if skipped else 0
 
 
 def cmd_tui(ctx: Ctx, argv: list[str]) -> int:
@@ -612,7 +750,8 @@ def cmd_pull() -> int:
 _UPDATE_NEXT_STEPS = (
     ("dotf agents -c", "同步 agent skills + 全局指令"),
     ("dotf skills -c", "安装编目全部 skill（一手 + 锁定第三方 + OpenSpec）"),
-    ("dotf -c -a", "重新配置全部模块（当前 OS）"),
+    ("dotf config --apply", "只重新配置有漂移的已部署模块"),
+    ("dotf -c -a", "重新配置全部模块（当前 OS，不论是否有漂移）"),
     ("dotf status", "只读检查环境状态"),
 )
 

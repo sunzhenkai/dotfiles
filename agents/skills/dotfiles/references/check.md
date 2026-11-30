@@ -114,6 +114,7 @@ L1 失败时 handler 输出不回放、report 里只有汇总行；在仓库根�
 | 未初始化 / 缺运行时 / 选 profile | `references/init.md` |
 | 缺模块、要补装、要重配 | `references/install.md` |
 | skills / 全局指令漂移 | `dotf agents -c`（install.md 的 config 段） |
+| 模块配置漂移 / 旧软链迁移 | `dotf config --check` → `dotf config --apply`；migration 单独 `--migrate-links` |
 | 失败的上一轮动作 | `dotf retry` |
 
 修复后重跑对应维度的检查，只报变化，不重复整篇报告。

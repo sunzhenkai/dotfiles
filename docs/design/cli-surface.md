@@ -41,6 +41,7 @@ src/dotf_cli/
 | `dotf init` | cmd_init | profile 选择；非交互参数保留 |
 | `dotf path` | cmd_path | 纯输出 |
 | `dotf status` | cmd_status | 现有 `--json` 字段名不动 |
+| `dotf config` | cmd_config + dotf_core.config_audit | 复用只读 config plan 对账已部署模块；`--apply` 只处理 changed，migration/conflict/error 分开 |
 | `dotf tui` | cmd_tui | 仍 `python -m dotf_tui`；保留 tty 检查 |
 | `dotf agents skill ...` | cmd_agents_artifact | 直接调 `src/agents/` |
 | `dotf skills ...` | cmd_skills | `-c` 全量受管安装；`-i/-r` 的 group→id→npx 解析顺序不变（ADR-0012） |

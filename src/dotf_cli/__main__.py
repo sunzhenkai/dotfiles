@@ -1,7 +1,7 @@
 """dotf 入口：主体优先语法分发（旧 bin/dotf main() 的 Python 平移）。
 
 语法：dotf <module...> -i|-c|-d|-ic|-id|-cd|-icd [--uninstall|--deconfig]
-      dotf <独立命令> [参数...]   # pull/init/path/status/tui/agents/skills/retry
+      dotf <独立命令> [参数...]   # pull/init/path/status/config/tui/agents/skills/retry
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import sys
 
 from .commands import (
     cmd_agents_artifact,
+    cmd_config,
     cmd_init,
     cmd_outdated,
     cmd_path,
@@ -130,6 +131,9 @@ def _dispatch(ctx: Ctx, args: list[str]) -> int:
         if a == "update":
             _guard_independent("update", modules, acting())
             return cmd_update()
+        if a == "config":
+            _guard_independent("config", modules, acting())
+            return cmd_config(ctx, args[i + 1 :])
         if a == "outdated":
             _guard_independent("outdated", modules, acting())
             return cmd_outdated(ctx, args[i + 1 :])
