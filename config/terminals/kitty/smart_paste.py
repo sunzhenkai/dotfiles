@@ -52,6 +52,7 @@ ENV_PREFIX = "KITTY_SMART_PASTE_"
 SKIP_FILTER_ENV = "_KITTY_SMART_PASTE_SKIP_FILTER_UNTIL"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "kitty" / "smart_paste.toml"
 DEFAULT_LOG_PATH = Path.home() / ".cache" / "kitty-smart-paste.log"
+_SENV_CACHE: dict[str, Any] = {"expires": 0.0, "data": {}}
 EXTRA_BIN_DIRS = (
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -87,6 +88,8 @@ class SmartPasteConfig:
         "max_file_size_mb",
         "blocked_patterns",
         "upload_on_drop",
+        "prefer_herdr",
+        "local_paste_path",
         "timeout",
         "rclone_remote",
         "ossutil_profile",
@@ -110,6 +113,8 @@ class SmartPasteConfig:
         max_file_size_mb: float = 100.0,
         blocked_patterns: tuple[str, ...] = (),
         upload_on_drop: bool = True,
+        prefer_herdr: bool = True,
+        local_paste_path: bool = True,
         timeout: int = 60,
         rclone_remote: str = "",
         ossutil_profile: str = "",
@@ -130,6 +135,8 @@ class SmartPasteConfig:
         object.__setattr__(self, "max_file_size_mb", max_file_size_mb)
         object.__setattr__(self, "blocked_patterns", blocked_patterns)
         object.__setattr__(self, "upload_on_drop", upload_on_drop)
+        object.__setattr__(self, "prefer_herdr", prefer_herdr)
+        object.__setattr__(self, "local_paste_path", local_paste_path)
         object.__setattr__(self, "timeout", timeout)
         object.__setattr__(self, "rclone_remote", rclone_remote)
         object.__setattr__(self, "ossutil_profile", ossutil_profile)
@@ -317,12 +324,57 @@ def _read_toml_file(path: Path) -> dict[str, Any]:
     return merged
 
 
+def _parse_senv_export(output: str) -> dict[str, str]:
+    """解析 `senv env export` 输出，仅提取 KITTY_SMART_PASTE_* 键值。"""
+    parsed: dict[str, str] = {}
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if not tokens:
+            continue
+        if tokens[0] == "export":
+            tokens = tokens[1:]
+        for token in tokens:
+            if "=" not in token:
+                continue
+            key, val = token.split("=", 1)
+            if key.startswith(ENV_PREFIX):
+                parsed[key] = val
+    return parsed
+
+
+def _load_senv_env(ttl_seconds: float = 60.0) -> dict[str, str]:
+    """当 Kitty GUI 主进程未继承 shell 环境变量时，自动从本机 `senv env export` 读取配置（带短时缓存）。"""
+    now = time.monotonic()
+    if now < float(_SENV_CACHE.get("expires", 0.0)):
+        return dict(_SENV_CACHE.get("data", {}))
+    senv_bin = find_executable("senv")
+    if not senv_bin:
+        _SENV_CACHE["expires"] = now + ttl_seconds
+        _SENV_CACHE["data"] = {}
+        return {}
+    try:
+        res = subprocess.run([senv_bin, "env", "export"], capture_output=True, text=True, timeout=3)
+        data = _parse_senv_export(res.stdout) if res.returncode == 0 else {}
+    except Exception:
+        data = {}
+    _SENV_CACHE["expires"] = now + ttl_seconds
+    _SENV_CACHE["data"] = data
+    return dict(data)
+
+
 def load_config(
     env: dict[str, str] | None = None,
     config_path: Path | None = None,
 ) -> SmartPasteConfig:
-    """加载配置：环境变量 > 配置文件 > 默认值。"""
-    environ = env if env is not None else dict(os.environ)
+    """加载配置：进程环境变量 > 配置文件 > senv env export > 默认值。"""
+    explicit_env = env is not None
+    environ = dict(env) if env is not None else dict(os.environ)
     cfg_path_raw = environ.get(f"{ENV_PREFIX}CONFIG", "").strip()
     path = config_path or (Path(cfg_path_raw).expanduser() if cfg_path_raw else DEFAULT_CONFIG_PATH)
 
@@ -332,68 +384,91 @@ def load_config(
     except Exception as exc:
         log_error(f"读取配置文件失败 ({path}): {exc}")
 
-    def pick_str(key: str, default: str = "") -> str:
-        env_key = f"{ENV_PREFIX}{key.upper()}"
-        if env_key in environ and environ[env_key].strip() != "":
-            return environ[env_key].strip()
-        val = file_data.get(key)
-        if val is not None and str(val).strip() != "":
-            return str(val).strip()
-        return default
+    def _build(proc_env: dict[str, str], senv_env: dict[str, str]) -> SmartPasteConfig:
+        def pick_str(key: str, default: str = "") -> str:
+            env_key = f"{ENV_PREFIX}{key.upper()}"
+            if env_key in proc_env and proc_env[env_key].strip() != "":
+                return proc_env[env_key].strip()
+            val = file_data.get(key)
+            if val is not None and str(val).strip() != "":
+                return str(val).strip()
+            if env_key in senv_env and senv_env[env_key].strip() != "":
+                return senv_env[env_key].strip()
+            return default
 
-    def pick_bool(key: str, default: bool) -> bool:
-        env_key = f"{ENV_PREFIX}{key.upper()}"
-        if env_key in environ and environ[env_key].strip() != "":
-            return _parse_bool(environ[env_key], default)
-        if key in file_data:
-            return _parse_bool(file_data[key], default)
-        return default
+        def pick_bool(key: str, default: bool) -> bool:
+            env_key = f"{ENV_PREFIX}{key.upper()}"
+            if env_key in proc_env and proc_env[env_key].strip() != "":
+                return _parse_bool(proc_env[env_key], default)
+            if key in file_data:
+                return _parse_bool(file_data[key], default)
+            if env_key in senv_env and senv_env[env_key].strip() != "":
+                return _parse_bool(senv_env[env_key], default)
+            return default
 
-    def pick_int(key: str, default: int) -> int:
-        env_key = f"{ENV_PREFIX}{key.upper()}"
-        if env_key in environ and environ[env_key].strip() != "":
-            return _parse_int(environ[env_key], default)
-        if key in file_data:
-            return _parse_int(file_data[key], default)
-        return default
+        def pick_int(key: str, default: int) -> int:
+            env_key = f"{ENV_PREFIX}{key.upper()}"
+            if env_key in proc_env and proc_env[env_key].strip() != "":
+                return _parse_int(proc_env[env_key], default)
+            if key in file_data:
+                return _parse_int(file_data[key], default)
+            if env_key in senv_env and senv_env[env_key].strip() != "":
+                return _parse_int(senv_env[env_key], default)
+            return default
 
-    def pick_float(key: str, default: float) -> float:
-        env_key = f"{ENV_PREFIX}{key.upper()}"
-        if env_key in environ and environ[env_key].strip() != "":
-            return _parse_float(environ[env_key], default)
-        if key in file_data:
-            return _parse_float(file_data[key], default)
-        return default
+        def pick_float(key: str, default: float) -> float:
+            env_key = f"{ENV_PREFIX}{key.upper()}"
+            if env_key in proc_env and proc_env[env_key].strip() != "":
+                return _parse_float(proc_env[env_key], default)
+            if key in file_data:
+                return _parse_float(file_data[key], default)
+            if env_key in senv_env and senv_env[env_key].strip() != "":
+                return _parse_float(senv_env[env_key], default)
+            return default
 
-    def pick_patterns(key: str) -> tuple[str, ...]:
-        env_key = f"{ENV_PREFIX}{key.upper()}"
-        if env_key in environ:
-            return _parse_patterns(environ[env_key])
-        if key in file_data:
-            return _parse_patterns(file_data[key])
-        return ()
+        def pick_patterns(key: str) -> tuple[str, ...]:
+            env_key = f"{ENV_PREFIX}{key.upper()}"
+            if env_key in proc_env:
+                return _parse_patterns(proc_env[env_key])
+            if key in file_data:
+                return _parse_patterns(file_data[key])
+            if env_key in senv_env:
+                return _parse_patterns(senv_env[env_key])
+            return ()
 
-    return SmartPasteConfig(
-        enabled=pick_bool("enabled", True),
-        backend=pick_str("backend", "s3").lower(),
-        endpoint=normalize_endpoint(pick_str("endpoint", "")),
-        bucket=pick_str("bucket", ""),
-        region=pick_str("region", ""),
-        access_key_id=pick_str("access_key_id", ""),
-        access_key_secret=pick_str("access_key_secret", ""),
-        session_token=pick_str("session_token", ""),
-        public_base_url=pick_str("public_base_url", "").rstrip("/"),
-        prefix=pick_str("prefix", "paste").strip("/"),
-        path_style=pick_bool("path_style", False),
-        presign_expires=max(0, pick_int("presign_expires", 0)),
-        max_file_size_mb=max(0.0, pick_float("max_file_size_mb", 100.0)),
-        blocked_patterns=pick_patterns("blocked_patterns"),
-        upload_on_drop=pick_bool("upload_on_drop", True),
-        timeout=max(5, pick_int("timeout", 60)),
-        rclone_remote=pick_str("rclone_remote", "").rstrip("/"),
-        ossutil_profile=pick_str("ossutil_profile", ""),
-        log_file=str(Path(pick_str("log_file", str(DEFAULT_LOG_PATH))).expanduser()),
-    )
+        disabled = pick_bool("disable", False) or pick_bool("disabled", False)
+        enabled = False if disabled else pick_bool("enabled", True)
+
+        return SmartPasteConfig(
+            enabled=enabled,
+            backend=pick_str("backend", "s3").lower(),
+            endpoint=normalize_endpoint(pick_str("endpoint", "")),
+            bucket=pick_str("bucket", ""),
+            region=pick_str("region", ""),
+            access_key_id=pick_str("access_key_id", ""),
+            access_key_secret=pick_str("access_key_secret", ""),
+            session_token=pick_str("session_token", ""),
+            public_base_url=pick_str("public_base_url", "").rstrip("/"),
+            prefix=pick_str("prefix", "paste").strip("/"),
+            path_style=pick_bool("path_style", False),
+            presign_expires=max(0, pick_int("presign_expires", 0)),
+            max_file_size_mb=max(0.0, pick_float("max_file_size_mb", 100.0)),
+            blocked_patterns=pick_patterns("blocked_patterns"),
+            upload_on_drop=pick_bool("upload_on_drop", True),
+            prefer_herdr=pick_bool("prefer_herdr", True),
+            local_paste_path=pick_bool("local_paste_path", True),
+            timeout=max(5, pick_int("timeout", 60)),
+            rclone_remote=pick_str("rclone_remote", "").rstrip("/"),
+            ossutil_profile=pick_str("ossutil_profile", ""),
+            log_file=str(Path(pick_str("log_file", str(DEFAULT_LOG_PATH))).expanduser()),
+        )
+
+    cfg = _build(environ, {})
+    if not explicit_env and cfg.enabled and not cfg.is_configured():
+        senv_env = _load_senv_env()
+        if senv_env:
+            cfg = _build(environ, senv_env)
+    return cfg
 
 
 def log_error(message: str, log_file: str | None = None) -> None:
@@ -1034,14 +1109,29 @@ def should_skip_paste_filter() -> bool:
     return False
 
 
+def _get_active_kitty_window() -> Any:
+    try:
+        from kitty.fast_data_types import get_boss  # type: ignore[import-not-found]
+
+        boss = get_boss()
+        return getattr(boss, "active_window", None) if boss is not None else None
+    except Exception:
+        return None
+
+
 def filter_dropped_paste(text: str) -> str:
-    """供 paste-actions.py 调用：将拖拽入窗的本地文件上传并替换为 URL。"""
+    """供 paste-actions.py 调用：远端窗口拖拽本地文件时上传并替换为 URL，本机窗口直接保留原路径。"""
     if should_skip_paste_filter():
         return text
 
     cfg = load_config()
     if not cfg.upload_on_drop or not cfg.is_configured():
         return text
+
+    if cfg.local_paste_path:
+        active_win = _get_active_kitty_window()
+        if active_win is not None and not _is_remote_session_window(active_win):
+            return text
 
     paths = parse_dropped_file_paths(text)
     if not paths:
@@ -1107,6 +1197,113 @@ def _paste_text_to_window(window: Any, text: str) -> None:
         paste_text(text)
         return
     window.paste_bytes(text.encode("utf-8"))
+
+
+_REMOTE_DIRECT_BINS = frozenset(
+    {
+        "ssh",
+        "slogin",
+        "autossh",
+        "mosh",
+        "mosh-client",
+        "et",
+        "telnet",
+        "rlogin",
+        "zssh",
+        "sshp",
+    }
+)
+
+_REMOTE_SUBCOMMAND_BINS: dict[str, frozenset[str]] = {
+    "kubectl": frozenset({"exec", "attach", "debug"}),
+    "oc": frozenset({"exec", "attach", "rsh", "debug"}),
+    "docker": frozenset({"exec", "attach", "run"}),
+    "podman": frozenset({"exec", "attach", "run"}),
+    "nerdctl": frozenset({"exec", "attach", "run"}),
+    "tsh": frozenset({"ssh"}),
+    "tailscale": frozenset({"ssh"}),
+    "vagrant": frozenset({"ssh"}),
+    "multipass": frozenset({"shell", "exec"}),
+    "orb": frozenset({"shell"}),
+    "orbctl": frozenset({"shell"}),
+    "lima": frozenset({"shell"}),
+    "limactl": frozenset({"shell"}),
+    "kitten": frozenset({"ssh"}),
+    "kitty": frozenset({"ssh"}),
+    "gcloud": frozenset({"ssh"}),
+    "aws": frozenset({"start-session"}),
+}
+
+
+def _iter_window_cmdlines(window: Any) -> list[list[str]]:
+    child = getattr(window, "child", None)
+    fg_procs = getattr(child, "foreground_processes", None)
+    if not fg_procs:
+        return []
+    result: list[list[str]] = []
+    for proc in fg_procs:
+        cmdline = proc.get("cmdline") if isinstance(proc, dict) else getattr(proc, "cmdline", None)
+        if cmdline:
+            result.append([str(part) for part in cmdline])
+    return result
+
+
+def _is_herdr_remote_window(window: Any) -> bool:
+    """判断当前 Kitty 窗口前台进程是否为 `herdr --remote`。"""
+    for cmdline in _iter_window_cmdlines(window):
+        exe = os.path.basename(cmdline[0]).lower()
+        if exe != "herdr":
+            continue
+        for arg in cmdline[1:]:
+            if arg == "--remote" or arg.startswith("--remote="):
+                return True
+    return False
+
+
+def _is_remote_session_window(window: Any) -> bool:
+    """判断当前 Kitty 窗口前台是否处于远端会话（SSH / mosh / herdr --remote / 容器 exec 等）。"""
+    if _is_herdr_remote_window(window):
+        return True
+    for cmdline in _iter_window_cmdlines(window):
+        exe = os.path.basename(cmdline[0]).lower()
+        if exe in _REMOTE_DIRECT_BINS:
+            return True
+        subcmds = _REMOTE_SUBCOMMAND_BINS.get(exe)
+        if subcmds and any(arg in subcmds for arg in cmdline[1:]):
+            return True
+    return False
+
+
+def _format_local_paths(paths: list[str]) -> str:
+    """格式化本地文件路径用于直接粘贴：安全字符不加多余引号，含空格或特殊字符自动 shell 转义。"""
+    return " ".join(shlex.quote(p) for p in paths)
+
+
+def _prune_old_temp_images(max_age_seconds: float = 86400.0) -> None:
+    """顺手清理超过 24 小时的本地粘贴临时图片，避免 /tmp 堆积。"""
+    tmp_dir = Path(tempfile.gettempdir())
+    cutoff = time.time() - max_age_seconds
+    try:
+        for entry in tmp_dir.glob("kitty_paste_*"):
+            try:
+                if entry.is_file() and entry.stat().st_mtime < cutoff:
+                    entry.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _send_ctrl_v_to_window(window: Any) -> None:
+    """向子进程发送 Ctrl+V（适配普通 PTY 与 Kitty 增强键盘协议 CSI u），触发 herdr remote_image_paste。"""
+    screen = getattr(window, "screen", None)
+    ext_flags = getattr(screen, "extended_keyboard", 0) or 0
+    seq = b"\x1b[118;5u" if (isinstance(ext_flags, int) and (ext_flags & 1)) else b"\x16"
+    write_to_child = getattr(window, "write_to_child", None)
+    if callable(write_to_child):
+        write_to_child(seq)
+        return
+    window.paste_bytes(seq)
 
 
 def _send_text_to_window(listen_on: str, window_id: int, text: str) -> bool:
@@ -1179,13 +1376,34 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
         return
 
     cfg = load_config()
-    if not cfg.is_configured():
+    if not cfg.enabled:
+        _fallback_paste_from_clipboard(boss, w)
+        return
+
+    herdr_remote = cfg.prefer_herdr and _is_herdr_remote_window(w)
+    is_local_window = cfg.local_paste_path and not _is_remote_session_window(w)
+
+    # 仅远端非 herdr 窗口需要 OSS/S3 配置；未配置时静默回退原生粘贴
+    if not herdr_remote and not is_local_window and not cfg.is_configured():
         _fallback_paste_from_clipboard(boss, w)
         return
 
     items = detect_clipboard_items()
     if not items:
         _fallback_paste_from_clipboard(boss, w)
+        return
+
+    # 1. 前台为 herdr --remote：转发 Ctrl+V 走 herdr 内置远端通道
+    if herdr_remote:
+        _cleanup_items(items)
+        _send_ctrl_v_to_window(w)
+        return
+
+    # 2. 本机窗口：直接粘贴本地文件路径（剪贴板图片保留在临时路径，不上传远端）
+    if is_local_window:
+        if any(item.is_temp for item in items):
+            _prune_old_temp_images()
+        _paste_text_to_window(w, _format_local_paths([item.path for item in items]))
         return
 
     # 启动上传前先过黑名单与体积上限校验，任一不合规直接回退原生粘贴

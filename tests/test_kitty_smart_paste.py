@@ -32,15 +32,25 @@ sp = _load_module("kitty_smart_paste", SMART_PASTE_PATH)
 
 
 class _FakeWindow:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        foreground_processes: list[dict[str, object]] | None = None,
+        extended_keyboard: int = 0,
+    ) -> None:
         self.pasted_text: list[str] = []
         self.pasted_bytes: list[bytes] = []
+        self.written_to_child: list[bytes] = []
+        self.child = mock.Mock(foreground_processes=foreground_processes or [])
+        self.screen = mock.Mock(extended_keyboard=extended_keyboard)
 
     def paste_text(self, text: str) -> None:
         self.pasted_text.append(text)
 
     def paste_bytes(self, data: bytes) -> None:
         self.pasted_bytes.append(data)
+
+    def write_to_child(self, data: bytes) -> None:
+        self.written_to_child.append(data)
 
 
 class _FakeBoss:
@@ -292,7 +302,7 @@ def test_handle_result_raw_and_blacklist_fallback(tmp_path: Path) -> None:
         blocked_patterns=("id_rsa*",),
         log_file=str(tmp_path / "smart_paste.log"),
     )
-    win2 = _FakeWindow()
+    win2 = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["ssh", "dev"]}])
     boss2 = _FakeBoss({8: win2})
     with (
         mock.patch.object(sp, "load_config", return_value=cfg),
@@ -348,7 +358,7 @@ def test_resolve_python_and_listen_on_and_sync_paste_text(tmp_path: Path) -> Non
         access_key_secret="sk",
         log_file=str(tmp_path / "smart_paste.log"),
     )
-    win = _FakeWindow()
+    win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["ssh", "dev"]}])
     boss2 = _FakeBoss({9: win})
     with (
         mock.patch.object(sp, "load_config", return_value=cfg),
@@ -435,6 +445,188 @@ def test_detect_via_kitty_clipboard_reads_png_and_uri_list(tmp_path: Path) -> No
     with mock.patch.dict(sys.modules, _make_fake_kitty_modules({"text/uri-list": uri_payload})):
         items2 = sp._detect_via_kitty_clipboard()
     assert len(items2) == 1 and items2[0].is_temp is False and items2[0].path == str(real_file)
+
+
+def test_parse_senv_export_and_load_config_fallback(tmp_path: Path) -> None:
+    sample = "\n".join(
+        [
+            "export OTHER_VAR='ignore'",
+            "export KITTY_SMART_PASTE_BACKEND='s3'",
+            "export KITTY_SMART_PASTE_ENDPOINT='https://oss-cn-beijing.aliyuncs.com'",
+            "export KITTY_SMART_PASTE_BUCKET='demo-bucket'",
+            "export KITTY_SMART_PASTE_ACCESS_KEY_ID='ak123'",
+            "export KITTY_SMART_PASTE_ACCESS_KEY_SECRET='sk456'",
+            "export KITTY_SMART_PASTE_PRESIGN_EXPIRES='86400'",
+        ]
+    )
+    parsed = sp._parse_senv_export(sample)
+    assert "OTHER_VAR" not in parsed
+    assert parsed["KITTY_SMART_PASTE_BUCKET"] == "demo-bucket"
+    assert parsed["KITTY_SMART_PASTE_PRESIGN_EXPIRES"] == "86400"
+
+    with (
+        mock.patch.dict(sp.os.environ, {}, clear=True),
+        mock.patch.object(sp, "_load_senv_env", return_value=parsed),
+    ):
+        cfg = sp.load_config(config_path=tmp_path / "missing.toml")
+    assert cfg.is_configured() is True
+    assert cfg.bucket == "demo-bucket"
+    assert cfg.presign_expires == 86400
+
+
+def test_herdr_remote_window_forwards_ctrl_v_and_cleans_temp(tmp_path: Path) -> None:
+    tmp_img = tmp_path / "shot.png"
+    tmp_img.write_bytes(b"png")
+
+    # 1. 普通 PTY 模式：前台为 herdr --remote，未配置 OSS 也应转发 \x16 并清理临时图
+    win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["/Users/user/.local/bin/herdr", "--remote", "dev"]}])
+    boss = _FakeBoss({10: win})
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig(prefer_herdr=True)),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(tmp_img), True)]),
+    ):
+        sp.handle_result([], "", 10, boss)
+    assert win.written_to_child == [b"\x16"]
+    assert boss.pasted_clipboard == 0
+    assert not tmp_img.exists()
+
+    # 2. Kitty 增强键盘协议（CSI u）下发送 \x1b[118;5u
+    tmp_img2 = tmp_path / "shot2.png"
+    tmp_img2.write_bytes(b"png")
+    win_ext = _FakeWindow(
+        foreground_processes=[{"pid": 2, "cmdline": ["herdr", "--remote=dev"]}],
+        extended_keyboard=1,
+    )
+    boss_ext = _FakeBoss({11: win_ext})
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig(prefer_herdr=True)),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(tmp_img2), True)]),
+    ):
+        sp.handle_result([], "", 11, boss_ext)
+    assert win_ext.written_to_child == [b"\x1b[118;5u"]
+    assert not tmp_img2.exists()
+
+    # 3. 剪贴板为普通文本时，herdr --remote 窗口照常走原生粘贴，不发 Ctrl+V
+    win_txt = _FakeWindow(foreground_processes=[{"pid": 3, "cmdline": ["herdr", "--remote", "dev"]}])
+    boss_txt = _FakeBoss({12: win_txt})
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig(prefer_herdr=True)),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[]),
+    ):
+        sp.handle_result([], "", 12, boss_txt)
+    assert win_txt.written_to_child == []
+    assert boss_txt.pasted_clipboard == 1
+    assert sp.should_skip_paste_filter() is True
+
+    # 4. 非 --remote 的本地 herdr 窗口不触发转发
+    win_local = _FakeWindow(foreground_processes=[{"pid": 4, "cmdline": ["herdr"]}])
+    assert sp._is_herdr_remote_window(win_local) is False
+
+
+def test_local_window_pastes_path_and_keeps_temp_image(tmp_path: Path) -> None:
+    local_file = tmp_path / "my report.pdf"
+    local_file.write_bytes(b"%PDF")
+    tmp_img = tmp_path / "kitty_paste_abc123.png"
+    tmp_img.write_bytes(b"png")
+
+    # 1. 本机窗口粘贴本地文件：直接粘贴路径（含空格自动转义），不触发 OSS 上传
+    win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["zsh"]}])
+    boss = _FakeBoss({20: win})
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig()),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(local_file), False)]),
+        mock.patch.object(sp, "upload_file") as upload_mock,
+    ):
+        sp.handle_result([], "", 20, boss)
+    assert win.pasted_text == [f"'{local_file}'"]
+    upload_mock.assert_not_called()
+
+    # 2. 本机窗口粘贴剪贴板截图：保留临时文件不删，直接粘贴临时路径
+    win_img = _FakeWindow(foreground_processes=[{"pid": 2, "cmdline": ["claude"]}])
+    boss_img = _FakeBoss({21: win_img})
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig()),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(tmp_img), True)]),
+        mock.patch.object(sp, "upload_file") as upload_mock2,
+    ):
+        sp.handle_result([], "", 21, boss_img)
+    assert win_img.pasted_text == [str(tmp_img)]
+    assert tmp_img.exists()
+    upload_mock2.assert_not_called()
+
+    # 3. 远端窗口识别覆盖常见命令
+    for cmd in (
+        ["ssh", "dev"],
+        ["kitten", "ssh", "prod"],
+        ["mosh-client", "1.2.3.4"],
+        ["kubectl", "exec", "-it", "pod", "--", "sh"],
+        ["docker", "exec", "-it", "c1", "bash"],
+        ["herdr", "--remote", "dev"],
+    ):
+        assert sp._is_remote_session_window(_FakeWindow(foreground_processes=[{"pid": 9, "cmdline": cmd}])) is True
+    for cmd in (["zsh"], ["nvim", "a.py"], ["herdr"], ["docker", "ps"]):
+        assert sp._is_remote_session_window(_FakeWindow(foreground_processes=[{"pid": 9, "cmdline": cmd}])) is False
+
+    # 4. 拖拽文件在本机窗口保持原路径，在远端窗口上传替换 URL
+    cfg = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-beijing.aliyuncs.com",
+        bucket="b",
+        access_key_id="ak",
+        access_key_secret="sk",
+        log_file=str(tmp_path / "smart_paste.log"),
+    )
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg),
+        mock.patch.object(sp, "upload_file", return_value="https://cdn.example.com/a.pdf") as drop_upload,
+        mock.patch.object(sp, "_get_active_kitty_window", return_value=win),
+    ):
+        assert sp.filter_dropped_paste(f"'{local_file}'") == f"'{local_file}'"
+        drop_upload.assert_not_called()
+
+    remote_win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["ssh", "dev"]}])
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg),
+        mock.patch.object(sp, "upload_file", return_value="https://cdn.example.com/a.pdf") as drop_upload2,
+        mock.patch.object(sp, "_get_active_kitty_window", return_value=remote_win),
+    ):
+        assert sp.filter_dropped_paste(f"'{local_file}'") == "https://cdn.example.com/a.pdf"
+        drop_upload2.assert_called_once()
+
+
+def test_disable_env_switch_short_circuits_senv_and_paste(tmp_path: Path) -> None:
+    cfg = sp.load_config(
+        env={
+            "KITTY_SMART_PASTE_CONFIG": str(tmp_path / "missing.toml"),
+            "KITTY_SMART_PASTE_DISABLE": "1",
+            "KITTY_SMART_PASTE_ENDPOINT": "https://oss-cn-beijing.aliyuncs.com",
+            "KITTY_SMART_PASTE_BUCKET": "b",
+            "KITTY_SMART_PASTE_ACCESS_KEY_ID": "ak",
+            "KITTY_SMART_PASTE_ACCESS_KEY_SECRET": "sk",
+        }
+    )
+    assert cfg.enabled is False
+    assert cfg.is_configured() is False
+
+    # 进程环境设 KITTY_SMART_PASTE_DISABLE=true 时不触发 senv 查询
+    with (
+        mock.patch.dict(sp.os.environ, {"KITTY_SMART_PASTE_DISABLE": "true"}, clear=True),
+        mock.patch.object(sp, "_load_senv_env") as senv_mock,
+    ):
+        cfg2 = sp.load_config(config_path=tmp_path / "missing.toml")
+    assert cfg2.enabled is False
+    senv_mock.assert_not_called()
+
+    # handle_result 直接回退原生粘贴，不检测剪贴板
+    win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["zsh"]}])
+    boss = _FakeBoss({30: win})
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg2),
+        mock.patch.object(sp, "detect_clipboard_items") as detect_mock,
+    ):
+        sp.handle_result([], "", 30, boss)
+    assert boss.pasted_clipboard == 1
+    assert sp.should_skip_paste_filter() is True
+    detect_mock.assert_not_called()
 
 
 def test_run_worker_uploads_multiple_and_cleans_temp(tmp_path: Path) -> None:
