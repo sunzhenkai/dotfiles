@@ -374,6 +374,111 @@ def test_go_rebuild_failure_preserves_existing_binary(
     assert bin_path.read_text(encoding="utf-8") == "original-binary"
 
 
+def test_go_rebuild_uses_make_build_with_injected_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dest = tmp_path / "bin" / "senv"
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs):
+        calls.append(argv)
+        if argv[:2] == ["git", "clone"]:
+            repo_dir = Path(argv[-1])
+            repo_dir.mkdir(parents=True)
+            (repo_dir / "Makefile").write_text("build:\n", encoding="utf-8")
+            return _cp(argv, 0)
+        if argv[0] == "/usr/bin/make":
+            out_bin = Path(kwargs["cwd"]) / "senv"
+            out_bin.write_text("built-with-make", encoding="utf-8")
+            return _cp(argv, 0)
+        return _cp(argv, 1, "", "unexpected")
+
+    monkeypatch.setattr(
+        packages.shutil,
+        "which",
+        lambda name: {"go": "/usr/bin/go", "make": "/usr/bin/make"}.get(name),
+    )
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+
+    spec = packages.STANDALONE_BY_MODULE["senv"]
+    assert spec.go_version_var == "github.com/wii/senv/cmd.Version"
+    item = packages.PackageItem("senv", "standalone", "0.1.82", "0.1.83", "outdated", True, module="senv", path=str(dest))
+
+    ok, msg = packages._upgrade_go_rebuild(item, spec)
+
+    assert ok is True
+    assert "v0.1.83" in msg
+    assert dest.read_text(encoding="utf-8") == "built-with-make"
+    assert ["/usr/bin/make", "build", "VERSION=v0.1.83"] in calls
+    # make 成功后不再执行裸 go build
+    assert not any(argv[:2] == ["go", "build"] for argv in calls)
+
+
+def test_go_rebuild_fallback_go_build_injects_ldflags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dest = tmp_path / "bin" / "grepom"
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs):
+        calls.append(argv)
+        if argv[:2] == ["git", "clone"]:
+            repo_dir = Path(argv[-1])
+            repo_dir.mkdir(parents=True)
+            return _cp(argv, 0)
+        if argv[:2] == ["go", "build"]:
+            out_bin = Path(argv[argv.index("-o") + 1])
+            out_bin.write_text("built-with-go", encoding="utf-8")
+            return _cp(argv, 0)
+        return _cp(argv, 1, "", "unexpected")
+
+    # make 不可用 → 回退 go build
+    monkeypatch.setattr(packages.shutil, "which", lambda name: "/usr/bin/go" if name == "go" else None)
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+
+    spec = packages.STANDALONE_BY_MODULE["grepom"]
+    item = packages.PackageItem("grepom", "standalone", "0.1.14", "0.1.15", "outdated", True, module="grepom", path=str(dest))
+
+    ok, msg = packages._upgrade_go_rebuild(item, spec)
+
+    assert ok is True
+    assert "v0.1.15" in msg
+    assert dest.read_text(encoding="utf-8") == "built-with-go"
+    build_cmd = next(argv for argv in calls if argv[:2] == ["go", "build"])
+    assert "-ldflags" in build_cmd
+    ldflags = build_cmd[build_cmd.index("-ldflags") + 1]
+    assert "-X github.com/wii/grepom/cmd.Version=v0.1.15" in ldflags
+
+
+def test_go_rebuild_without_version_keeps_existing_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bin_path = tmp_path / "senv"
+    bin_path.write_text("original-binary", encoding="utf-8")
+    bin_path.chmod(0o755)
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(packages.shutil, "which", lambda name: "/usr/bin/go" if name == "go" else None)
+    monkeypatch.setattr(packages, "_fetch_github_latest", lambda *args, **kwargs: None)
+
+    def fake_run(argv: list[str], **kwargs):
+        calls.append(argv)
+        return _cp(argv, 0)
+
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+
+    spec = packages.STANDALONE_BY_MODULE["senv"]
+    item = packages.PackageItem("senv", "standalone", None, None, "error", False, module="senv", path=str(bin_path))
+
+    ok, msg = packages._upgrade_go_rebuild(item, spec)
+
+    assert ok is False
+    assert "版本" in msg
+    assert bin_path.read_text(encoding="utf-8") == "original-binary"
+    # 版本未知时不克隆、不构建，避免装入 dev 版本
+    assert calls == []
+
+
 @pytest.mark.parametrize("target", ["sdk", "golang", "cpp-dev", "system", "mise", "python@3.13", "openjdk@17"])
 def test_explicit_excluded_targets_raise(target: str) -> None:
     report = packages.CheckReport(os_id="linux")

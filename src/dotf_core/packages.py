@@ -756,6 +756,8 @@ class StandaloneToolSpec:
     script_args: tuple[str, ...] = ()
     script_env: tuple[tuple[str, str], ...] = ()
     git_repo: str = ""
+    # go_rebuild：注入 `-X <go_version_var>=<vX.Y.Z>` 的包级 Version 变量
+    go_version_var: str = ""
 
 
 STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
@@ -962,6 +964,7 @@ STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
         check_target="solo-kingdom/senv",
         upgrade_kind="go_rebuild",
         git_repo="https://github.com/solo-kingdom/senv.git",
+        go_version_var="github.com/wii/senv/cmd.Version",
     ),
     StandaloneToolSpec(
         module="grepom",
@@ -972,6 +975,7 @@ STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
         check_target="sunzhenkai/grepom",
         upgrade_kind="go_rebuild",
         git_repo="https://github.com/sunzhenkai/grepom.git",
+        go_version_var="github.com/wii/grepom/cmd.Version",
     ),
     StandaloneToolSpec(
         module="mdserve",
@@ -1792,9 +1796,49 @@ def _upgrade_aws_linux(item: PackageItem) -> tuple[bool, str]:
     return True, "aws cli updated"
 
 
+def _go_rebuild_version(item: PackageItem, spec: StandaloneToolSpec) -> str | None:
+    """目标版本（不带 v 前缀），用于注入 -X ...Version。"""
+    if item.latest:
+        return item.latest
+    return _fetch_github_latest(
+        spec.check_target,
+        allow_tag_fallback=spec.check_kind != "github_release",
+    )
+
+
+def _build_go_rebuild_binary(
+    repo_dir: Path, out_bin: Path, spec: StandaloneToolSpec, version: str
+) -> str:
+    """优先 make build（复用仓库 Makefile 的 ldflags），失败则回退 go build -ldflags。
+
+    返回空串表示成功，否则返回错误信息。
+    """
+    make_bin = shutil.which("make")
+    if make_bin and (repo_dir / "Makefile").is_file():
+        proc = _run_cmd(
+            [make_bin, "build", f"VERSION={version}"],
+            timeout=180,
+            cwd=str(repo_dir),
+        )
+        if proc.returncode == 0 and out_bin.is_file():
+            return ""
+
+    ldflags: list[str] = []
+    if spec.go_version_var:
+        ldflags = ["-ldflags", f"-X {spec.go_version_var}={version}"]
+    proc = _run_cmd(["go", "build", *ldflags, "-o", str(out_bin), "."], timeout=180, cwd=str(repo_dir))
+    if proc.returncode != 0 or not out_bin.is_file():
+        return f"go build 失败: {spec.bin_name}"
+    return ""
+
+
 def _upgrade_go_rebuild(item: PackageItem, spec: StandaloneToolSpec) -> tuple[bool, str]:
     if not shutil.which("go"):
         return False, "未找到 go 命令，无法源码重编"
+    raw_version = _go_rebuild_version(item, spec)
+    if not raw_version:
+        return False, "无法确定最新版本号，跳过源码重编（避免装入 dev 版本）"
+    version = raw_version if raw_version.startswith("v") else f"v{raw_version}"
     dest = Path(item.path or os.path.expanduser(f"~/.local/bin/{spec.bin_name}"))
     with tempfile.TemporaryDirectory(prefix=f"dotf-{spec.bin_name}-") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -1807,13 +1851,13 @@ def _upgrade_go_rebuild(item: PackageItem, spec: StandaloneToolSpec) -> tuple[bo
             if clone_proc.returncode != 0:
                 return False, f"git clone 失败: {spec.git_repo}"
             out_bin = repo_dir / spec.bin_name
-            build_proc = _run_cmd(["go", "build", "-o", str(out_bin), "."], timeout=180, cwd=str(repo_dir))
-            if build_proc.returncode != 0 or not out_bin.is_file():
-                return False, f"go build 失败: {spec.bin_name}"
+            build_error = _build_go_rebuild_binary(repo_dir, out_bin, spec, version)
+            if build_error:
+                return False, build_error
             _atomic_install_binary(out_bin, dest)
         except Exception as exc:
             return False, f"{spec.bin_name} 重编失败: {exc}"
-    return True, "rebuilt from latest source"
+    return True, f"rebuilt {version} from latest source"
 
 
 def _upgrade_vcpkg(item: PackageItem) -> tuple[bool, str]:
