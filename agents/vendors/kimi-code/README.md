@@ -31,7 +31,7 @@ dotf kimi-code -c
 - 目标不存在 → 直接写入
 - 目标已存在 → **跳过覆盖**（避免抹掉 `/login` 写入的凭证）
 
-并同步 skills 到 `~/.kimi-code/skills/`（commands 当前 skip）。
+skills 与全局指令由 `dotf agents -c` 同步到 `~/.agents/skills/` 与 `~/.agents/AGENTS.md`，Kimi Code CLI 2.x 默认开启 `merge_all_available_skills = true` 直接读取，无需单独镜像 `~/.kimi-code/skills/`。
 
 
 如需强制用仓库版本覆盖 config，先自行备份后删除 `~/.kimi-code/config.toml`，再执行 `dotf kimi-code -c`。

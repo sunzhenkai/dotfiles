@@ -23,7 +23,7 @@ install_kimi_code() {
   fi
 
   echo "正在安装 Kimi Code CLI..."
-  dotf_fetch_run https://code.kimi.com/kimi-code/install.sh
+  KIMI_NO_MODIFY_PATH=1 dotf_fetch_run https://code.kimi.com/kimi-code/install.sh
 
   _ensure_kimi_path
 
