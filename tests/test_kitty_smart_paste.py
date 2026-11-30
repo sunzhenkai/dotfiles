@@ -1,0 +1,343 @@
+"""Unit tests for Kitty smart_paste kitten, paste-actions hook, and dotfiles integration."""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import importlib.util
+import json
+import sys
+import urllib.parse
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+KITTY_DIR = REPO_ROOT / "config" / "terminals" / "kitty"
+SMART_PASTE_PATH = KITTY_DIR / "smart_paste.py"
+PASTE_ACTIONS_PATH = KITTY_DIR / "paste-actions.py"
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sp = _load_module("kitty_smart_paste", SMART_PASTE_PATH)
+
+
+class _FakeWindow:
+    def __init__(self) -> None:
+        self.pasted_clipboard = 0
+        self.pasted_bytes: list[bytes] = []
+
+    def paste_from_clipboard(self) -> None:
+        self.pasted_clipboard += 1
+
+    def paste_bytes(self, data: bytes) -> None:
+        self.pasted_bytes.append(data)
+
+
+def test_load_config_defaults_and_precedence(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "smart_paste.toml"
+    cfg_file.write_text(
+        "\n".join(
+            [
+                "enabled = true",
+                'backend = "s3"',
+                'endpoint = "https://oss-cn-hangzhou.aliyuncs.com"',
+                'bucket = "file-bucket"',
+                'access_key_id = "file-ak"',
+                'access_key_secret = "file-sk"',
+                'prefix = "from-file"',
+                "path_style = false",
+                "presign_expires = 3600",
+                "max_file_size_mb = 50",
+                'blocked_patterns = [".env*", "*.pem"]',
+                "upload_on_drop = true",
+                "timeout = 30",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    cfg_from_file = sp.load_config(env={"KITTY_SMART_PASTE_CONFIG": str(cfg_file)})
+    assert cfg_from_file.presign_expires == 3600
+    assert cfg_from_file.max_file_size_mb == 50.0
+    assert cfg_from_file.blocked_patterns == (".env*", "*.pem")
+    assert cfg_from_file.upload_on_drop is True
+
+    env = {
+        "KITTY_SMART_PASTE_CONFIG": str(cfg_file),
+        "KITTY_SMART_PASTE_BUCKET": "env-bucket",
+        "KITTY_SMART_PASTE_PATH_STYLE": "true",
+        "KITTY_SMART_PASTE_PRESIGN_EXPIRES": "86400",
+        "KITTY_SMART_PASTE_MAX_FILE_SIZE_MB": "200",
+        "KITTY_SMART_PASTE_BLOCKED_PATTERNS": "*.key, id_rsa*",
+        "KITTY_SMART_PASTE_UPLOAD_ON_DROP": "false",
+        "KITTY_SMART_PASTE_TIMEOUT": "90",
+        "KITTY_SMART_PASTE_PUBLIC_BASE_URL": "https://cdn.example.com/",
+    }
+    cfg = sp.load_config(env=env)
+    assert cfg.bucket == "env-bucket"
+    assert cfg.path_style is True
+    assert cfg.presign_expires == 86400
+    assert cfg.max_file_size_mb == 200.0
+    assert cfg.blocked_patterns == ("*.key", "id_rsa*")
+    assert cfg.upload_on_drop is False
+    assert cfg.timeout == 90
+    assert cfg.public_base_url == "https://cdn.example.com"
+    assert cfg.resolved_region() == "oss-cn-hangzhou"
+    assert cfg.is_configured() is True
+
+
+def test_defaults_have_no_blacklist_and_100mb_limit(tmp_path: Path) -> None:
+    cfg = sp.load_config(env={"KITTY_SMART_PASTE_CONFIG": str(tmp_path / "missing.toml")})
+    assert cfg.blocked_patterns == ()
+    assert cfg.max_file_size_mb == 100.0
+    assert cfg.presign_expires == 0
+    assert cfg.upload_on_drop is True
+    assert cfg.is_configured() is False
+
+
+def test_simple_toml_fallback_parser() -> None:
+    parsed = sp._parse_simple_toml(
+        """
+        # comment
+        enabled = true
+        timeout = 45
+        max_file_size_mb = 128.5
+        blocked_patterns = [".env*", "*.pem"]
+        [s3]
+        bucket = "demo-bucket"
+        path_style = false # inline comment
+        """
+    )
+    assert parsed["enabled"] is True
+    assert parsed["timeout"] == 45
+    assert parsed["max_file_size_mb"] == 128.5
+    assert parsed["blocked_patterns"] == [".env*", "*.pem"]
+    assert parsed["s3"]["bucket"] == "demo-bucket"
+    assert parsed["s3"]["path_style"] is False
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        ("https://oss-cn-shanghai.aliyuncs.com", "oss-cn-shanghai"),
+        ("https://oss-cn-beijing-internal.aliyuncs.com", "oss-cn-beijing"),
+        ("https://s3.ap-southeast-1.amazonaws.com", "ap-southeast-1"),
+        ("https://abc123.r2.cloudflarestorage.com", "auto"),
+        ("https://minio.local:9000", ""),
+    ],
+)
+def test_infer_region_from_endpoint(endpoint: str, expected: str) -> None:
+    assert sp.infer_region_from_endpoint(endpoint) == expected
+
+
+def test_build_object_key_uses_128bit_random_token() -> None:
+    now = datetime.datetime(2026, 11, 30, tzinfo=datetime.timezone.utc)
+    k1 = sp.build_object_key("/tmp/a.PNG", prefix="paste", now=now)
+    k2 = sp.build_object_key("/tmp/a.PNG", prefix="paste", now=now)
+    assert k1 != k2
+    assert k1.startswith("paste/20261130/")
+    assert k1.endswith(".png")
+    token_part = k1.split("/")[-1].removesuffix(".png")
+    # secrets.token_urlsafe(16) -> 22 chars (128 bits)
+    assert len(token_part) >= 22
+
+
+def test_build_s3_put_and_presigned_get_url() -> None:
+    now = datetime.datetime(2026, 11, 30, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    payload = b"hello kitty"
+    payload_hash = hashlib.sha256(payload).hexdigest()
+
+    cfg_presign = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-hangzhou.aliyuncs.com",
+        bucket="my-bucket",
+        access_key_id="AKIDEXAMPLE",
+        access_key_secret="SECRETKEYEXAMPLE",
+        session_token="TOKEN123",
+        presign_expires=86400,
+    )
+    req_url, headers, result_url = sp.build_s3_put_request(
+        cfg_presign, "paste/20261130/abc.png", payload, "image/png", now=now
+    )
+    assert req_url == "https://my-bucket.oss-cn-hangzhou.aliyuncs.com/paste/20261130/abc.png"
+    assert headers["X-Amz-Content-Sha256"] == payload_hash
+    assert headers["X-Amz-Security-Token"] == "TOKEN123"
+
+    parsed = urllib.parse.urlparse(result_url)
+    qs = urllib.parse.parse_qs(parsed.query)
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "my-bucket.oss-cn-hangzhou.aliyuncs.com"
+    assert parsed.path == "/paste/20261130/abc.png"
+    assert qs["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+    assert qs["X-Amz-Credential"] == ["AKIDEXAMPLE/20261130/oss-cn-hangzhou/s3/aws4_request"]
+    assert qs["X-Amz-Date"] == ["20261130T120000Z"]
+    assert qs["X-Amz-Expires"] == ["86400"]
+    assert qs["X-Amz-SignedHeaders"] == ["host"]
+    assert qs["X-Amz-Security-Token"] == ["TOKEN123"]
+    assert len(qs["X-Amz-Signature"][0]) == 64
+
+    # 自定义 public_base_url 下的 Presigned URL
+    cfg_pub_presign = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-hangzhou.aliyuncs.com",
+        bucket="my-bucket",
+        access_key_id="AKIDEXAMPLE",
+        access_key_secret="SECRETKEYEXAMPLE",
+        public_base_url="https://files.example.com",
+        presign_expires=3600,
+    )
+    pub_signed = sp.build_s3_presigned_get_url(cfg_pub_presign, "paste/20261130/a.png", now=now)
+    assert pub_signed.startswith("https://files.example.com/paste/20261130/a.png?")
+
+
+def test_validate_upload_item_blacklist_and_size_limit(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env.local"
+    env_file.write_bytes(b"SECRET=1")
+    big_file = tmp_path / "big.bin"
+    big_file.write_bytes(b"x" * 2048)
+
+    # 默认无黑名单，.env.local 放行
+    cfg_default = sp.SmartPasteConfig()
+    assert sp.validate_upload_item(cfg_default, str(env_file)) is None
+
+    # 配置黑名单后拦截
+    cfg_blocked = sp.SmartPasteConfig(blocked_patterns=(".env*", "*.pem"))
+    reason = sp.validate_upload_item(cfg_blocked, str(env_file))
+    assert reason is not None and "黑名单" in reason
+
+    # 体积上限拦截（设为 0.001 MB ≈ 1048 bytes）
+    cfg_size = sp.SmartPasteConfig(max_file_size_mb=0.001)
+    size_reason = sp.validate_upload_item(cfg_size, str(big_file))
+    assert size_reason is not None and "超过上限" in size_reason
+
+    # max_file_size_mb=0 表示不限制
+    cfg_unlimited = sp.SmartPasteConfig(max_file_size_mb=0)
+    assert sp.validate_upload_item(cfg_unlimited, str(big_file)) is None
+
+
+def test_parse_dropped_file_paths(tmp_path: Path) -> None:
+    f1 = tmp_path / "hello world.png"
+    f2 = tmp_path / "report.pdf"
+    f1.write_bytes(b"png")
+    f2.write_bytes(b"pdf")
+
+    assert sp.parse_dropped_file_paths(f"'{f1}' '{f2}'") == [str(f1), str(f2)]
+    assert sp.parse_dropped_file_paths(f"file://{str(f1).replace(' ', '%20')}\nfile://{f2}") == [
+        str(f1),
+        str(f2),
+    ]
+    # 混合普通命令文本不应被误判为拖拽文件
+    assert sp.parse_dropped_file_paths(f"cat '{f1}'") == []
+    assert sp.parse_dropped_file_paths("relative/path.txt") == []
+
+
+def test_filter_dropped_paste_uploads_and_respects_skip_and_guards(tmp_path: Path) -> None:
+    f1 = tmp_path / "shot.png"
+    f1.write_bytes(b"png")
+    secret = tmp_path / ".env"
+    secret.write_bytes(b"a=1")
+    cfg = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-hangzhou.aliyuncs.com",
+        bucket="b",
+        access_key_id="ak",
+        access_key_secret="sk",
+        blocked_patterns=(".env*",),
+    )
+
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg),
+        mock.patch.object(sp, "upload_file", return_value="https://cdn.example.com/paste/shot.png"),
+    ):
+        assert sp.filter_dropped_paste(f"'{f1}'") == "https://cdn.example.com/paste/shot.png"
+        # 命中黑名单原样返回路径
+        assert sp.filter_dropped_paste(f"'{secret}'") == f"'{secret}'"
+        # 标记跳过后（如普通文本粘贴路径或 --raw），原样返回不上传
+        sp.mark_skip_paste_filter(2.0)
+        assert sp.filter_dropped_paste(f"'{f1}'") == f"'{f1}'"
+
+
+def test_handle_result_raw_and_blacklist_fallback(tmp_path: Path) -> None:
+    win = _FakeWindow()
+    boss = SimpleNamespace(window_id_map={7: win})
+    sp.handle_result(["smart_paste.py", "--raw"], "", 7, boss)
+    assert win.pasted_clipboard == 1
+    assert sp.should_skip_paste_filter() is True
+
+    secret = tmp_path / "id_rsa"
+    secret.write_bytes(b"key")
+    cfg = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-hangzhou.aliyuncs.com",
+        bucket="b",
+        access_key_id="ak",
+        access_key_secret="sk",
+        blocked_patterns=("id_rsa*",),
+    )
+    win2 = _FakeWindow()
+    boss2 = SimpleNamespace(window_id_map={8: win2})
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(secret), False)]),
+    ):
+        sp.handle_result([], "", 8, boss2)
+    assert win2.pasted_clipboard == 1
+    assert win2.pasted_bytes == []
+    assert sp.should_skip_paste_filter() is True
+
+
+def test_run_worker_uploads_multiple_and_cleans_temp(tmp_path: Path) -> None:
+    f1 = tmp_path / "a.png"
+    f2 = tmp_path / "b.txt"
+    f1.write_bytes(b"a")
+    f2.write_bytes(b"b")
+    payload = json.dumps(
+        [
+            {"path": str(f1), "is_temp": True},
+            {"path": str(f2), "is_temp": False},
+        ]
+    )
+
+    with (
+        mock.patch.object(sp, "load_config", return_value=sp.SmartPasteConfig()),
+        mock.patch.object(
+            sp,
+            "upload_file",
+            side_effect=["https://cdn.example.com/a.png", "https://cdn.example.com/b.txt"],
+        ),
+        mock.patch.object(sp, "_send_text_to_window", return_value=True) as send_mock,
+    ):
+        rc = sp._run_worker(11, "unix:/tmp/kitty-1", payload)
+
+    assert rc == 0
+    send_mock.assert_called_once_with(
+        "unix:/tmp/kitty-1", 11, "https://cdn.example.com/a.png https://cdn.example.com/b.txt"
+    )
+    assert not f1.exists()
+    assert f2.exists()
+
+
+def test_kitty_conf_paste_actions_and_modules_yaml_integration() -> None:
+    kitty_conf = (KITTY_DIR / "kitty.conf").read_text(encoding="utf-8")
+    assert "listen_on unix:/tmp/kitty-{kitty_pid}" in kitty_conf
+    assert "paste_actions quote-urls-at-prompt,confirm,filter" in kitty_conf
+    assert "map cmd+v kitten smart_paste.py" in kitty_conf
+    assert "map ctrl+shift+v kitten smart_paste.py" in kitty_conf
+    assert "map cmd+shift+v kitten smart_paste.py --raw" in kitty_conf
+
+    pa = _load_module("kitty_paste_actions", PASTE_ACTIONS_PATH)
+    assert callable(pa.filter_paste)
+    assert pa.filter_paste("plain text") == "plain text"
+
+    import yaml
+
+    registry = yaml.safe_load((REPO_ROOT / "modules.yaml").read_text(encoding="utf-8"))
+    kitty_mod = next(m for m in registry["modules"] if m["name"] == "kitty")
+    assert "smart_paste.toml" in kitty_mod["config"]["preserve"]
