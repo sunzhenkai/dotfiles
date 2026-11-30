@@ -52,7 +52,13 @@ ENV_PREFIX = "KITTY_SMART_PASTE_"
 SKIP_FILTER_ENV = "_KITTY_SMART_PASTE_SKIP_FILTER_UNTIL"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "kitty" / "smart_paste.toml"
 DEFAULT_LOG_PATH = Path.home() / ".cache" / "kitty-smart-paste.log"
-EXTRA_BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local" / "bin"))
+EXTRA_BIN_DIRS = (
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    str(Path.home() / ".local" / "bin"),
+    "/Applications/kitty.app/Contents/MacOS",
+    str(Path.home() / "Applications" / "kitty.app" / "Contents" / "MacOS"),
+)
 
 IMAGE_MIME_EXTENSIONS = (
     ("image/png", ".png"),
@@ -483,46 +489,96 @@ def parse_dropped_file_paths(text: str) -> list[str]:
     return resolved
 
 
-def _get_clipboard_files_macos() -> list[str]:
-    """macOS: 检测 Finder 复制的单文件或多文件。"""
+def _detect_macos_jxa() -> tuple[bool, list[ClipboardItem]]:
+    """macOS: 单次 JXA (AppKit.NSPasteboard) 同时检测剪贴板文件与图片（PNG/TIFF→PNG），零外部依赖。"""
+    tmp_path = os.path.join(tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}.png")
     jxa = (
         'ObjC.import("AppKit");'
+        'const hasObj = (o) => !!(o && !(typeof o.isNil === "function" && o.isNil()));'
         "const pb = $.NSPasteboard.generalPasteboard;"
+        'const out = {files: [], image: ""};'
         "const urls = pb.readObjectsForClasses_options_([$.NSURL], $({NSPasteboardURLReadingFileURLsOnlyKey: true}));"
-        "const out = [];"
-        "if (urls) { for (let i = 0; i < urls.count; i++) { out.push(ObjC.unwrap(urls.objectAtIndex(i).path)); } }"
+        "if (hasObj(urls) && urls.count > 0) {"
+        "  for (let i = 0; i < urls.count; i++) {"
+        "    const p = ObjC.unwrap(urls.objectAtIndex(i).path);"
+        "    if (p) out.files.push(p);"
+        "  }"
+        "}"
+        "if (out.files.length === 0) {"
+        '  const target = $.NSProcessInfo.processInfo.environment.objectForKey("_KITTY_SMART_PASTE_TMP_IMG");'
+        "  if (hasObj(target)) {"
+        '    let pngData = pb.dataForType($.NSPasteboardTypePNG || "public.png");'
+        "    if (!hasObj(pngData)) {"
+        '      const tiffData = pb.dataForType($.NSPasteboardTypeTIFF || "public.tiff");'
+        "      if (hasObj(tiffData)) {"
+        "        const rep = $.NSBitmapImageRep.imageRepWithData(tiffData);"
+        "        if (hasObj(rep)) {"
+        "          const pngType = $.NSBitmapImageFileTypePNG || $.NSPNGFileType || 4;"
+        "          pngData = rep.representationUsingTypeProperties(pngType, $({}));"
+        "        }"
+        "      }"
+        "    }"
+        "    if (hasObj(pngData) && pngData.length > 0 && pngData.writeToFileAtomically(target, true)) {"
+        "      out.image = ObjC.unwrap(target);"
+        "    }"
+        "  }"
+        "}"
         "JSON.stringify(out);"
     )
-    res = subprocess.run(
-        ["osascript", "-l", "JavaScript", "-e", jxa],
-        capture_output=True,
-        text=True,
-        timeout=3,
-    )
+    env = dict(os.environ)
+    env["_KITTY_SMART_PASTE_TMP_IMG"] = tmp_path
+    try:
+        res = subprocess.run(
+            ["osascript", "-l", "JavaScript", "-e", jxa],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=env,
+        )
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return False, []
+
     if res.returncode == 0 and res.stdout.strip():
         try:
-            raw_list = json.loads(res.stdout.strip())
-            if isinstance(raw_list, list):
-                files = [p for p in raw_list if isinstance(p, str) and os.path.isfile(p)]
-                if files:
-                    return files
+            data = json.loads(res.stdout.strip())
+            if isinstance(data, dict):
+                raw_files = data.get("files")
+                if isinstance(raw_files, list):
+                    files = [p for p in raw_files if isinstance(p, str) and os.path.isfile(p)]
+                    if files:
+                        if os.path.exists(tmp_path):
+                            try:
+                                os.remove(tmp_path)
+                            except OSError:
+                                pass
+                        return True, [ClipboardItem(path=p, is_temp=False) for p in files]
+                img_path = data.get("image")
+                if isinstance(img_path, str) and img_path and os.path.isfile(img_path) and os.path.getsize(img_path) > 0:
+                    return True, [ClipboardItem(path=img_path, is_temp=True)]
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                return True, []
         except json.JSONDecodeError:
             pass
 
-    res = subprocess.run(
-        ["osascript", "-e", "POSIX path of (the clipboard as «class furl»)"],
-        capture_output=True,
-        text=True,
-        timeout=3,
-    )
-    if res.returncode == 0:
-        path = res.stdout.strip()
-        if path and os.path.isfile(path):
-            return [path]
-    return []
+    if os.path.exists(tmp_path):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    return False, []
 
 
-def _get_clipboard_image_macos() -> str | None:
+def _get_clipboard_image_pngpaste() -> str | None:
+    """macOS 末级兜底：若已安装 pngpaste 则尝试导出剪贴板图片。"""
     pngpaste = find_executable("pngpaste")
     if not pngpaste:
         return None
@@ -536,6 +592,51 @@ def _get_clipboard_image_macos() -> str | None:
         except OSError:
             pass
     return None
+
+
+def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
+    """备份方案：直接通过 Kitty 内置 GLFW 剪贴板 API 读取文件 URI 或图片（跨平台、零子进程）。"""
+    try:
+        from kitty.fast_data_types import get_clipboard_mime  # type: ignore[import-not-found]
+    except Exception:
+        return []
+
+    ctype = 0
+    try:
+        from kitty.clipboard import ClipboardType  # type: ignore[import-not-found]
+
+        ctype = int(ClipboardType.clipboard)
+    except Exception:
+        ctype = 0
+
+    def read_mime(mime: str) -> bytes:
+        chunks: list[bytes] = []
+
+        def _on_data(data: bytes) -> None:
+            if data:
+                chunks.append(bytes(data))
+
+        try:
+            get_clipboard_mime(ctype, mime, _on_data)
+        except Exception:
+            return b""
+        return b"".join(chunks)
+
+    uri_bytes = read_mime("text/uri-list")
+    if uri_bytes:
+        files = parse_uri_list(uri_bytes.decode("utf-8", errors="ignore"))
+        if files:
+            return [ClipboardItem(path=p, is_temp=False) for p in files]
+
+    for mime, ext in IMAGE_MIME_EXTENSIONS:
+        img_bytes = read_mime(mime)
+        if img_bytes:
+            tmp_path = os.path.join(
+                tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
+            )
+            Path(tmp_path).write_bytes(img_bytes)
+            return [ClipboardItem(path=tmp_path, is_temp=True)]
+    return []
 
 
 def _detect_linux_wayland() -> list[ClipboardItem]:
@@ -618,12 +719,16 @@ def detect_clipboard_items(
     environ = env if env is not None else dict(os.environ)
     try:
         if plat == "darwin":
-            files = _get_clipboard_files_macos()
-            if files:
-                return [ClipboardItem(path=p, is_temp=False) for p in files]
-            img = _get_clipboard_image_macos()
-            if img:
-                return [ClipboardItem(path=img, is_temp=True)]
+            jxa_ok, items = _detect_macos_jxa()
+            if items:
+                return items
+            kitty_items = _detect_via_kitty_clipboard()
+            if kitty_items:
+                return kitty_items
+            if not jxa_ok:
+                img = _get_clipboard_image_pngpaste()
+                if img:
+                    return [ClipboardItem(path=img, is_temp=True)]
             return []
         if plat.startswith("linux"):
             if environ.get("WAYLAND_DISPLAY"):
@@ -631,8 +736,12 @@ def detect_clipboard_items(
                 if items:
                     return items
             if environ.get("DISPLAY"):
-                return _detect_linux_x11()
-            return []
+                items = _detect_linux_x11()
+                if items:
+                    return items
+            return _detect_via_kitty_clipboard()
+        # 其他系统（如 BSD 等）直接尝试 Kitty 内置剪贴板 API
+        return _detect_via_kitty_clipboard()
     except Exception as exc:
         log_error(f"剪贴板检测失败: {exc}")
     return []

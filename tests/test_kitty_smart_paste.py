@@ -361,6 +361,82 @@ def test_resolve_python_and_listen_on_and_sync_paste_text(tmp_path: Path) -> Non
     assert boss2.pasted_clipboard == 0
 
 
+def test_detect_macos_jxa_and_fallbacks(tmp_path: Path) -> None:
+    # 1. JXA 返回截图临时文件
+    def _fake_run_image(cmd, **kwargs):
+        target = kwargs["env"]["_KITTY_SMART_PASTE_TMP_IMG"]
+        Path(target).write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        return mock.Mock(returncode=0, stdout=json.dumps({"files": [], "image": target}))
+
+    with mock.patch.object(sp.subprocess, "run", side_effect=_fake_run_image):
+        ok, items = sp._detect_macos_jxa()
+    assert ok is True
+    assert len(items) == 1 and items[0].is_temp is True and Path(items[0].path).is_file()
+    Path(items[0].path).unlink()
+
+    # 2. JXA 成功返回空（纯文本）时，不触发 pngpaste
+    with (
+        mock.patch.object(sp, "_detect_macos_jxa", return_value=(True, [])),
+        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[]),
+        mock.patch.object(sp, "_get_clipboard_image_pngpaste") as pngpaste_mock,
+    ):
+        assert sp.detect_clipboard_items(platform="darwin") == []
+    pngpaste_mock.assert_not_called()
+
+    # 3. JXA 失败时，优先回退 Kitty 内置剪贴板 API
+    fallback_item = sp.ClipboardItem(str(tmp_path / "kitty.png"), True)
+    with (
+        mock.patch.object(sp, "_detect_macos_jxa", return_value=(False, [])),
+        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[fallback_item]),
+        mock.patch.object(sp, "_get_clipboard_image_pngpaste") as pngpaste_mock2,
+    ):
+        assert sp.detect_clipboard_items(platform="darwin") == [fallback_item]
+    pngpaste_mock2.assert_not_called()
+
+    # 4. Linux（无 wl-paste/xclip）与其他系统（如 BSD）回退 Kitty 内置剪贴板 API
+    with (
+        mock.patch.object(sp, "_detect_linux_wayland", return_value=[]),
+        mock.patch.object(sp, "_detect_linux_x11", return_value=[]),
+        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[fallback_item]),
+    ):
+        assert sp.detect_clipboard_items(platform="linux", env={"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}) == [
+            fallback_item
+        ]
+        assert sp.detect_clipboard_items(platform="freebsd14", env={}) == [fallback_item]
+
+
+def test_detect_via_kitty_clipboard_reads_png_and_uri_list(tmp_path: Path) -> None:
+    import types
+
+    real_file = tmp_path / "doc.pdf"
+    real_file.write_bytes(b"%PDF")
+
+    def _make_fake_kitty_modules(payloads: dict[str, bytes]):
+        kitty_pkg = types.ModuleType("kitty")
+        fdt = types.ModuleType("kitty.fast_data_types")
+
+        def get_clipboard_mime(ctype, mime, cb):
+            data = payloads.get(mime)
+            if data:
+                cb(data)
+
+        fdt.get_clipboard_mime = get_clipboard_mime  # type: ignore[attr-defined]
+        cb_mod = types.ModuleType("kitty.clipboard")
+        cb_mod.ClipboardType = mock.Mock(clipboard=0)  # type: ignore[attr-defined]
+        return {"kitty": kitty_pkg, "kitty.fast_data_types": fdt, "kitty.clipboard": cb_mod}
+
+    with mock.patch.dict(sys.modules, _make_fake_kitty_modules({"image/png": b"\x89PNGdata"})):
+        items = sp._detect_via_kitty_clipboard()
+    assert len(items) == 1 and items[0].is_temp is True and items[0].path.endswith(".png")
+    assert Path(items[0].path).read_bytes() == b"\x89PNGdata"
+    Path(items[0].path).unlink()
+
+    uri_payload = f"file://{real_file}\n".encode("utf-8")
+    with mock.patch.dict(sys.modules, _make_fake_kitty_modules({"text/uri-list": uri_payload})):
+        items2 = sp._detect_via_kitty_clipboard()
+    assert len(items2) == 1 and items2[0].is_temp is False and items2[0].path == str(real_file)
+
+
 def test_run_worker_uploads_multiple_and_cleans_temp(tmp_path: Path) -> None:
     f1 = tmp_path / "a.png"
     f2 = tmp_path / "b.txt"
