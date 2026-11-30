@@ -14,6 +14,7 @@ HELP_TEXT = """dotf — Dotfiles 管理工具
   init [--os <id>] [--profile <name>] [--list]
                               按 OS + 使用场景 profile 初始化
   status [--profile <name>]   只读环境状态（L0）
+  config [--check|--apply]    对账/应用已部署模块的配置漂移（--format tsv 可供探针收集）
   retry                       重试最近报告中的 failed 动作
   tui                         两区 TUI（需 TTY；无参数 dotf 仍是帮助）
   pull                        拉取 dotfiles 最新更新（保护性 pull）
@@ -68,6 +69,8 @@ agents 示例:
   dotf init --list            # 列出 profile
   dotf pull                   # 拉取更新
   dotf update                 # 拉取更新并提示后续同步命令
+  dotf config --check         # 只读对账已部署模块配置（默认跳过目标不存在的模块）
+  dotf config --apply --yes   # 只应用有漂移的模块配置；conflict 模块跳过
   dotf outdated               # 只读检查可更新包与工具（排除 SDK）
   dotf upgrade --dry-run      # 预览待升级项（排除 SDK 与系统包）
   dotf sdk -i                 # 安装 SDK

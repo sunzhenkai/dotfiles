@@ -1,6 +1,6 @@
 ---
 name: dotfiles
-description: 用 dotf 管理开发环境：新机初始化（bootstrap / dotf init / profile）、按需安装或配置模块（dotf <mod> -i/-c/-ic、dotf -a）、整体体检与诊断（dotf status、dotf <mod> -d）、重试失败动作（dotf retry）、同步 agent skills 与全局指令（dotf agents -c），以及本仓开发改动（make registry validate / test / ci、skills.lock 重锁）。在用户要求装机、初始化、setup、装某工具、配某模块、补装、全量装、体检、检查环境、诊断、看看缺啥、跑 doctor、重试、同步 skills，或在 dotfiles 仓提交改动时使用。多用户/共用开发机默认走用户级；系统级动作（sudo / chsh / 改 /etc / 加 docker 组）必须显式确认。
+description: 用 dotf 管理开发环境：新机初始化（bootstrap / dotf init / profile）、按需安装或配置模块（dotf <mod> -i/-c/-ic、dotf -a）、模块配置漂移对账（dotf config --check/--apply）、整体体检与诊断（dotf status、dotf <mod> -d）、重试失败动作（dotf retry）、同步 agent skills 与全局指令（dotf agents -c），以及本仓开发改动（make registry validate / test / ci、skills.lock 重锁）。在用户要求装机、初始化、setup、装某工具、配某模块、补装、全量装、体检、检查环境、诊断、看看缺啥、跑 doctor、重试、同步 skills、配置漂移对账，或在 dotfiles 仓提交改动时使用。多用户/共用开发机默认走用户级；系统级动作（sudo / chsh / 改 /etc / 加 docker 组）必须显式确认。
 ---
 
 # dotfiles
@@ -47,6 +47,8 @@ dotf <module...> --uninstall|--deconfig  # 撤软件 / 撤回 owned 且未漂的
 dotf -a                                  # 全量装 + 配（不含 doctor）
 dotf init [--os <id>] [--profile <name>] [--list] [--dry-run] [--yes]
 dotf status [--profile <name>]           # 只读 L0 状态（fail-fast，见 references/check.md）
+dotf config --check [--modules a,b]      # 只读对账已部署模块配置；--format tsv 供探针收集
+dotf config --apply [--yes]              # 只应用内容漂移；migration/conflict/error 默认跳过
 dotf retry                               # 重试最近报告里的 failed 动作
 dotf update                              # 拉仓库更新，并提示后续同步命令
 dotf outdated [target...] [--all] [--offline] [--json]   # 只读检查包版本（排除 SDK）
@@ -63,6 +65,6 @@ dotf skills -c | skills list | skills -i/-r
 
 ## 装完、改完记得
 
-- 配置不自动传播：改了仓库里的 `config/` 要重跑 `dotf <module> -c`。
+- 配置不自动传播：改了仓库里的 `config/` / `agents/vendors/` 要重跑 `dotf <module> -c`；跨模块先 `dotf config --check` 看漂移，再决定 `dotf config --apply`（旧软链 migration 需另加 `--migrate-links`）。
 - 本 skill 与全局 `AGENTS.md` 的源都在本仓 `agents/`（`agents/skills/dotfiles/`、`agents/instructions/`），改完要 `dotf agents -c` 才在本机生效。
 - 结论回写台账：`~/.config/dotf/env.md` 的「已初始化模块」与「踩坑」。

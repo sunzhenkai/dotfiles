@@ -65,7 +65,15 @@ dotf <mod> -c --dry-run
 dotf <mod> -c --yes
 dotf agents -c                              # skills + 全局指令聚合同步
 dotf agents skill apply <id> --on-conflict=backup
+
+# 跨模块对账：复用同一份 config plan，不在外部脚本重写 merge/render 判据
+dotf config --check                         # 默认只查目标已存在的模块，只读
+dotf config --check --modules pi,opencode  # 指定模块；显式模块目标不存在也检查
+dotf config --apply --yes                   # 只应用 changed；migration/conflict/error 跳过并非零收尾
+dotf config --apply --migrate-links --yes   # 明确同意旧软链物化为 copy 时才用
 ```
+
+`dotf agents -c` 只覆盖 agents 模块与 antigravity 桥接，**不等于全量模块配置同步**。日常对账用 `dotf config --check`；它按 registry 顺序输出每模块 `ok/changed/migration/conflict/error`，文件级明细直接复用 apply 的 plan。
 
 - 本机改过的受管文件（上次由该模块写入）默认先备份再覆盖，结果行列出被覆盖文件与备份路径（`~/.local/state/dotf/backups/<run-id>/`）；要保留本机改动就加 `--on-conflict=block`，该模块 config 动作会失败。见 ADR-0034；agents sync 同语义（ADR-0033）。
 - 配置目标已是无主文件且内容不等价时，config 默认拒绝写入。TTY 下会汇总确认是否备份接管，或显式 `dotf <mod> -c --takeover=backup`（非 TTY 必须带 flag；symlink 等不安全目标不可接管）。见 ADR-0024。

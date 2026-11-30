@@ -60,6 +60,7 @@ dotf -i -a | -c -a | -d -a | -a   # 全量（按当前 OS 过滤；单独 -a 不
 dotf tui                          # TUI manager：顶部 tab / 按键即跑 / 状态栏动作（详见 agents/README.md）
 dotf init [--os <id>] [--profile <name>] [--yes] [--dry-run] [--list]
 dotf status [--profile <name>] [--json]
+dotf config [--check|--apply] [--modules a,b] [--format table|tsv|json]
 dotf retry
 dotf outdated [target...] [--all] [--offline] [--json]
 dotf upgrade [target...] [--check] [--dry-run] [--yes] [--json]
@@ -68,6 +69,7 @@ dotf pull | -h
 Commands:
   init              OS + 使用场景 profile 初始化（统一 planner）
   status            只读 L0 环境状态
+  config            对账/应用已部署模块的配置漂移（旧软链迁移默认跳过）
   retry             重试最近报告中的 failed 动作
   outdated          只读检查本机已装包与工具版本（自动排除 SDK）
   upgrade           升级本机非 SDK 包与独立工具（系统包仅提示，不自动 sudo）
