@@ -484,3 +484,75 @@ def test_explicit_excluded_targets_raise(target: str) -> None:
     report = packages.CheckReport(os_id="linux")
     with pytest.raises(packages.ExcludedTargetError):
         packages.validate_and_filter_targets(report, [target])
+
+
+def test_kimi_code_spec_and_remote_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = packages.STANDALONE_BY_MODULE["kimi-code"]
+    assert spec.check_kind == "url_text"
+    assert spec.check_target == "https://code.kimi.com/kimi-code/latest"
+    assert spec.upgrade_kind == "self_cmd_or_script"
+    assert spec.upgrade_args == ("upgrade", "--yes")
+    assert ("KIMI_NO_MODIFY_PATH", "1") in spec.script_env
+
+    monkeypatch.setattr(
+        packages,
+        "_http_get_text",
+        lambda url, timeout=10: "2.8.1\n" if url == "https://code.kimi.com/kimi-code/latest" else "",
+    )
+    assert packages._probe_standalone_remote(spec, "2.7.2") == ("2.8.1", "outdated", True, None)
+    assert packages._probe_standalone_remote(spec, "2.8.1") == ("2.8.1", "up-to-date", False, None)
+
+
+def test_kimi_code_upgrade_self_cmd_and_script_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    kimi_bin = tmp_path / "kimi"
+    kimi_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    kimi_bin.chmod(0o755)
+    spec = packages.STANDALONE_BY_MODULE["kimi-code"]
+    item = packages.PackageItem(
+        name="kimi-code",
+        backend="standalone",
+        current="2.7.2",
+        latest="2.8.1",
+        status="outdated",
+        upgradable=True,
+        module="kimi-code",
+        path=str(kimi_bin),
+    )
+
+    cmd_calls: list[list[str]] = []
+    script_calls: list[tuple[str, str, tuple[str, ...], tuple[tuple[str, str], ...]]] = []
+
+    def fake_run_ok(argv: list[str], **kwargs):
+        cmd_calls.append(argv)
+        if argv == [str(kimi_bin), "--version"]:
+            return _cp(argv, 0, "2.8.1\n")
+        return _cp(argv, 0, "ok\n")
+
+    monkeypatch.setattr(packages, "_run_cmd", fake_run_ok)
+    monkeypatch.setattr(
+        packages,
+        "_run_https_script",
+        lambda url, interp, args, env_pairs: (script_calls.append((url, interp, args, env_pairs)) or True, "ok"),
+    )
+    res_ok = packages._upgrade_standalone_item(item)
+    assert res_ok.status == "upgraded"
+    assert res_ok.after == "2.8.1"
+    assert cmd_calls[0] == [str(kimi_bin), "upgrade", "--yes"]
+    assert script_calls == []
+
+    # self_cmd 失败时回退官方脚本并透传 KIMI_NO_MODIFY_PATH=1
+    def fake_run_fail(argv: list[str], **kwargs):
+        if argv == [str(kimi_bin), "upgrade", "--yes"]:
+            return _cp(argv, 1, "", "upgrade failed")
+        if argv == [str(kimi_bin), "--version"]:
+            return _cp(argv, 0, "2.8.1\n")
+        return _cp(argv, 1, "")
+
+    monkeypatch.setattr(packages, "_run_cmd", fake_run_fail)
+    res_fb = packages._upgrade_standalone_item(item)
+    assert res_fb.status == "upgraded"
+    assert script_calls == [
+        ("https://code.kimi.com/kimi-code/install.sh", "bash", (), (("KIMI_NO_MODIFY_PATH", "1"),))
+    ]
