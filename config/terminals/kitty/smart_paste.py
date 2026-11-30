@@ -497,7 +497,7 @@ def _detect_macos_jxa() -> tuple[bool, list[ClipboardItem]]:
         'const hasObj = (o) => !!(o && !(typeof o.isNil === "function" && o.isNil()));'
         "const pb = $.NSPasteboard.generalPasteboard;"
         'const out = {files: [], image: ""};'
-        "const urls = pb.readObjectsForClasses_options_([$.NSURL], $({NSPasteboardURLReadingFileURLsOnlyKey: true}));"
+        "const urls = pb.readObjectsForClassesOptions($([$.NSURL]), $({NSPasteboardURLReadingFileURLsOnlyKey: true}));"
         "if (hasObj(urls) && urls.count > 0) {"
         "  for (let i = 0; i < urls.count; i++) {"
         "    const p = ObjC.unwrap(urls.objectAtIndex(i).path);"
@@ -505,11 +505,11 @@ def _detect_macos_jxa() -> tuple[bool, list[ClipboardItem]]:
         "  }"
         "}"
         "if (out.files.length === 0) {"
-        '  const target = $.NSProcessInfo.processInfo.environment.objectForKey("_KITTY_SMART_PASTE_TMP_IMG");'
+        '  const target = $.NSProcessInfo.processInfo.environment.objectForKey($("_KITTY_SMART_PASTE_TMP_IMG"));'
         "  if (hasObj(target)) {"
-        '    let pngData = pb.dataForType($.NSPasteboardTypePNG || "public.png");'
+        '    let pngData = pb.dataForType($("public.png"));'
         "    if (!hasObj(pngData)) {"
-        '      const tiffData = pb.dataForType($.NSPasteboardTypeTIFF || "public.tiff");'
+        '      const tiffData = pb.dataForType($("public.tiff"));'
         "      if (hasObj(tiffData)) {"
         "        const rep = $.NSBitmapImageRep.imageRepWithData(tiffData);"
         "        if (hasObj(rep)) {"
