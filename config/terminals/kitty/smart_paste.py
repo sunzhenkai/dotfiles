@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import datetime
 import fnmatch
 import hashlib
@@ -63,27 +62,75 @@ IMAGE_MIME_EXTENSIONS = (
 )
 
 
-@dataclasses.dataclass(frozen=True)
 class SmartPasteConfig:
-    enabled: bool = True
-    backend: str = "s3"
-    endpoint: str = ""
-    bucket: str = ""
-    region: str = ""
-    access_key_id: str = ""
-    access_key_secret: str = ""
-    session_token: str = ""
-    public_base_url: str = ""
-    prefix: str = "paste"
-    path_style: bool = False
-    presign_expires: int = 0
-    max_file_size_mb: float = 100.0
-    blocked_patterns: tuple[str, ...] = ()
-    upload_on_drop: bool = True
-    timeout: int = 60
-    rclone_remote: str = ""
-    ossutil_profile: str = ""
-    log_file: str = str(DEFAULT_LOG_PATH)
+    """不可变配置对象（避免 @dataclass 在 Kitty exec 加载、未注册 sys.modules 时触发 __dict__ 报错）。"""
+
+    __slots__ = (
+        "enabled",
+        "backend",
+        "endpoint",
+        "bucket",
+        "region",
+        "access_key_id",
+        "access_key_secret",
+        "session_token",
+        "public_base_url",
+        "prefix",
+        "path_style",
+        "presign_expires",
+        "max_file_size_mb",
+        "blocked_patterns",
+        "upload_on_drop",
+        "timeout",
+        "rclone_remote",
+        "ossutil_profile",
+        "log_file",
+    )
+
+    def __init__(
+        self,
+        enabled: bool = True,
+        backend: str = "s3",
+        endpoint: str = "",
+        bucket: str = "",
+        region: str = "",
+        access_key_id: str = "",
+        access_key_secret: str = "",
+        session_token: str = "",
+        public_base_url: str = "",
+        prefix: str = "paste",
+        path_style: bool = False,
+        presign_expires: int = 0,
+        max_file_size_mb: float = 100.0,
+        blocked_patterns: tuple[str, ...] = (),
+        upload_on_drop: bool = True,
+        timeout: int = 60,
+        rclone_remote: str = "",
+        ossutil_profile: str = "",
+        log_file: str = str(DEFAULT_LOG_PATH),
+    ) -> None:
+        object.__setattr__(self, "enabled", enabled)
+        object.__setattr__(self, "backend", backend)
+        object.__setattr__(self, "endpoint", endpoint)
+        object.__setattr__(self, "bucket", bucket)
+        object.__setattr__(self, "region", region)
+        object.__setattr__(self, "access_key_id", access_key_id)
+        object.__setattr__(self, "access_key_secret", access_key_secret)
+        object.__setattr__(self, "session_token", session_token)
+        object.__setattr__(self, "public_base_url", public_base_url)
+        object.__setattr__(self, "prefix", prefix)
+        object.__setattr__(self, "path_style", path_style)
+        object.__setattr__(self, "presign_expires", presign_expires)
+        object.__setattr__(self, "max_file_size_mb", max_file_size_mb)
+        object.__setattr__(self, "blocked_patterns", blocked_patterns)
+        object.__setattr__(self, "upload_on_drop", upload_on_drop)
+        object.__setattr__(self, "timeout", timeout)
+        object.__setattr__(self, "rclone_remote", rclone_remote)
+        object.__setattr__(self, "ossutil_profile", ossutil_profile)
+        object.__setattr__(self, "log_file", log_file)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("SmartPasteConfig is immutable")
 
     def resolved_region(self) -> str:
         if self.region:
@@ -109,10 +156,18 @@ class SmartPasteConfig:
         return False
 
 
-@dataclasses.dataclass(frozen=True)
 class ClipboardItem:
-    path: str
-    is_temp: bool = False
+    __slots__ = ("path", "is_temp")
+
+    def __init__(self, path: str, is_temp: bool = False) -> None:
+        object.__setattr__(self, "path", path)
+        object.__setattr__(self, "is_temp", is_temp)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("ClipboardItem is immutable")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"path": self.path, "is_temp": self.is_temp}
 
 
 def infer_region_from_endpoint(endpoint: str) -> str:
@@ -897,7 +952,11 @@ def filter_dropped_paste(text: str) -> str:
         return text
 
 
-def _resolve_listen_on() -> str:
+def _resolve_listen_on(boss: Any = None) -> str:
+    if boss is not None:
+        listening_on = getattr(boss, "listening_on", "") or ""
+        if isinstance(listening_on, str) and listening_on.strip():
+            return listening_on.strip()
     listen_on = os.environ.get("KITTY_LISTEN_ON", "").strip()
     if listen_on:
         return listen_on
@@ -910,6 +969,35 @@ def _resolve_listen_on() -> str:
     except Exception:
         pass
     return ""
+
+
+def _resolve_python_executable() -> str | None:
+    """解析用于启动后台 worker 的 Python 解释器（Kitty 内嵌运行时 sys.executable 可能是 kitty 本体）。"""
+    exe = sys.executable or ""
+    base = os.path.basename(exe).lower()
+    if exe and base.startswith("python") and os.path.isfile(exe):
+        return exe
+    return find_executable("python3") or find_executable("python")
+
+
+def _fallback_paste_from_clipboard(boss: Any, window: Any) -> None:
+    """触发 Kitty 原生粘贴（paste_from_clipboard 定义在 Boss 上而非 Window 上）。"""
+    mark_skip_paste_filter()
+    boss_paste = getattr(boss, "paste_from_clipboard", None)
+    if callable(boss_paste):
+        boss_paste()
+        return
+    win_paste = getattr(window, "paste_from_clipboard", None)
+    if callable(win_paste):
+        win_paste()
+
+
+def _paste_text_to_window(window: Any, text: str) -> None:
+    paste_text = getattr(window, "paste_text", None)
+    if callable(paste_text):
+        paste_text(text)
+        return
+    window.paste_bytes(text.encode("utf-8"))
 
 
 def _send_text_to_window(listen_on: str, window_id: int, text: str) -> bool:
@@ -978,20 +1066,17 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
 
     # 强制原生粘贴模式（如 map cmd+shift+v kitten smart_paste.py --raw）
     if "--raw" in args:
-        mark_skip_paste_filter()
-        w.paste_from_clipboard()
+        _fallback_paste_from_clipboard(boss, w)
         return
 
     cfg = load_config()
     if not cfg.is_configured():
-        mark_skip_paste_filter()
-        w.paste_from_clipboard()
+        _fallback_paste_from_clipboard(boss, w)
         return
 
     items = detect_clipboard_items()
     if not items:
-        mark_skip_paste_filter()
-        w.paste_from_clipboard()
+        _fallback_paste_from_clipboard(boss, w)
         return
 
     # 启动上传前先过黑名单与体积上限校验，任一不合规直接回退原生粘贴
@@ -1000,17 +1085,17 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
         if reason:
             log_error(f"粘贴上传已拦截: {reason}", cfg.log_file)
             _cleanup_items(items)
-            mark_skip_paste_filter()
-            w.paste_from_clipboard()
+            _fallback_paste_from_clipboard(boss, w)
             return
 
-    listen_on = _resolve_listen_on()
-    if listen_on and (find_executable("kitten") or find_executable("kitty")):
-        payload = json.dumps([dataclasses.asdict(item) for item in items])
+    listen_on = _resolve_listen_on(boss)
+    python_exe = _resolve_python_executable()
+    if listen_on and python_exe and (find_executable("kitten") or find_executable("kitty")):
+        payload = json.dumps([item.to_dict() for item in items])
         try:
             subprocess.Popen(
                 [
-                    sys.executable,
+                    python_exe,
                     os.path.abspath(__file__),
                     "--worker",
                     "--window-id",
@@ -1032,15 +1117,14 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
     try:
         urls = [upload_file(cfg, item.path) for item in items]
         if urls:
-            w.paste_bytes(" ".join(urls).encode("utf-8"))
+            _paste_text_to_window(w, " ".join(urls))
             return
     except Exception as exc:
         log_error(f"同步上传失败，回退原生粘贴: {exc}", cfg.log_file)
     finally:
         _cleanup_items(items)
 
-    mark_skip_paste_filter()
-    w.paste_from_clipboard()
+    _fallback_paste_from_clipboard(boss, w)
 
 
 if __name__ == "__main__":

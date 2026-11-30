@@ -9,7 +9,6 @@ import json
 import sys
 import urllib.parse
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -34,14 +33,24 @@ sp = _load_module("kitty_smart_paste", SMART_PASTE_PATH)
 
 class _FakeWindow:
     def __init__(self) -> None:
-        self.pasted_clipboard = 0
+        self.pasted_text: list[str] = []
         self.pasted_bytes: list[bytes] = []
 
-    def paste_from_clipboard(self) -> None:
-        self.pasted_clipboard += 1
+    def paste_text(self, text: str) -> None:
+        self.pasted_text.append(text)
 
     def paste_bytes(self, data: bytes) -> None:
         self.pasted_bytes.append(data)
+
+
+class _FakeBoss:
+    def __init__(self, windows: dict[int, _FakeWindow], listening_on: str = "") -> None:
+        self.window_id_map = windows
+        self.listening_on = listening_on
+        self.pasted_clipboard = 0
+
+    def paste_from_clipboard(self) -> None:
+        self.pasted_clipboard += 1
 
 
 def test_load_config_defaults_and_precedence(tmp_path: Path) -> None:
@@ -251,6 +260,7 @@ def test_filter_dropped_paste_uploads_and_respects_skip_and_guards(tmp_path: Pat
         access_key_id="ak",
         access_key_secret="sk",
         blocked_patterns=(".env*",),
+        log_file=str(tmp_path / "smart_paste.log"),
     )
 
     with (
@@ -267,9 +277,9 @@ def test_filter_dropped_paste_uploads_and_respects_skip_and_guards(tmp_path: Pat
 
 def test_handle_result_raw_and_blacklist_fallback(tmp_path: Path) -> None:
     win = _FakeWindow()
-    boss = SimpleNamespace(window_id_map={7: win})
+    boss = _FakeBoss({7: win})
     sp.handle_result(["smart_paste.py", "--raw"], "", 7, boss)
-    assert win.pasted_clipboard == 1
+    assert boss.pasted_clipboard == 1
     assert sp.should_skip_paste_filter() is True
 
     secret = tmp_path / "id_rsa"
@@ -280,17 +290,75 @@ def test_handle_result_raw_and_blacklist_fallback(tmp_path: Path) -> None:
         access_key_id="ak",
         access_key_secret="sk",
         blocked_patterns=("id_rsa*",),
+        log_file=str(tmp_path / "smart_paste.log"),
     )
     win2 = _FakeWindow()
-    boss2 = SimpleNamespace(window_id_map={8: win2})
+    boss2 = _FakeBoss({8: win2})
     with (
         mock.patch.object(sp, "load_config", return_value=cfg),
         mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(secret), False)]),
     ):
         sp.handle_result([], "", 8, boss2)
-    assert win2.pasted_clipboard == 1
+    assert boss2.pasted_clipboard == 1
+    assert win2.pasted_text == []
     assert win2.pasted_bytes == []
     assert sp.should_skip_paste_filter() is True
+
+
+def test_exec_without_sys_modules_registration() -> None:
+    """模拟 Kitty 加载自定义 kitten（exec 未注册到 sys.modules），回归 NoneType.__dict__ 报错。"""
+    source = SMART_PASTE_PATH.read_text(encoding="utf-8")
+    ns: dict[str, object] = {
+        "__name__": "__kitty_unregistered_smart_paste__",
+        "__file__": str(SMART_PASTE_PATH),
+    }
+    assert ns["__name__"] not in sys.modules
+    exec(compile(source, str(SMART_PASTE_PATH), "exec"), ns)
+
+    cfg_cls = ns["SmartPasteConfig"]
+    item_cls = ns["ClipboardItem"]
+    cfg = cfg_cls()  # type: ignore[operator]
+    item = item_cls("/tmp/demo.png", True)  # type: ignore[operator]
+    assert cfg.backend == "s3"
+    assert item.to_dict() == {"path": "/tmp/demo.png", "is_temp": True}
+
+    win = _FakeWindow()
+    boss = _FakeBoss({1: win})
+    ns["handle_result"](["smart_paste.py", "--raw"], "", 1, boss)  # type: ignore[operator]
+    assert boss.pasted_clipboard == 1
+    assert ns["should_skip_paste_filter"]() is True  # type: ignore[operator]
+
+
+def test_resolve_python_and_listen_on_and_sync_paste_text(tmp_path: Path) -> None:
+    with (
+        mock.patch.object(sp.sys, "executable", "/Applications/kitty.app/Contents/MacOS/kitty"),
+        mock.patch.object(sp, "find_executable", side_effect=lambda name: "/usr/bin/python3" if name == "python3" else None),
+    ):
+        assert sp._resolve_python_executable() == "/usr/bin/python3"
+
+    boss = _FakeBoss({}, listening_on="unix:/tmp/kitty-999")
+    assert sp._resolve_listen_on(boss) == "unix:/tmp/kitty-999"
+
+    img = tmp_path / "pic.png"
+    img.write_bytes(b"png")
+    cfg = sp.SmartPasteConfig(
+        endpoint="https://oss-cn-hangzhou.aliyuncs.com",
+        bucket="b",
+        access_key_id="ak",
+        access_key_secret="sk",
+        log_file=str(tmp_path / "smart_paste.log"),
+    )
+    win = _FakeWindow()
+    boss2 = _FakeBoss({9: win})
+    with (
+        mock.patch.object(sp, "load_config", return_value=cfg),
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[sp.ClipboardItem(str(img), False)]),
+        mock.patch.object(sp, "_resolve_listen_on", return_value=""),
+        mock.patch.object(sp, "upload_file", return_value="https://cdn.example.com/pic.png"),
+    ):
+        sp.handle_result([], "", 9, boss2)
+    assert win.pasted_text == ["https://cdn.example.com/pic.png"]
+    assert boss2.pasted_clipboard == 0
 
 
 def test_run_worker_uploads_multiple_and_cleans_temp(tmp_path: Path) -> None:
