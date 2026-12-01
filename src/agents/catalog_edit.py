@@ -101,8 +101,8 @@ def member_ids(text: str, group: str) -> list[str]:
     ]
 
 
-def add_optional_member(text: str, group: str, skill_id: str) -> str:
-    """Append `- id: <skill_id>` + `optional: true` to one group's member list."""
+def add_member(text: str, group: str, skill_id: str) -> str:
+    """Append `- <skill_id>` to one group's member list."""
     lines = text.splitlines()
     start, end = _group_bounds(lines, group)
     if skill_id in member_ids(text, group):
@@ -110,19 +110,13 @@ def add_optional_member(text: str, group: str, skill_id: str) -> str:
     list_line = _list_start(lines, start, end)
     if lines[list_line].rstrip() == _EMPTY_LIST:
         lines[list_line] = _OPEN_LIST
-        lines[list_line + 1 : list_line + 1] = [
-            _MEMBER_PREFIX + "id: " + skill_id,
-            _MEMBER_CONTINUATION + "optional: true",
-        ]
+        lines[list_line + 1 : list_line + 1] = [_MEMBER_PREFIX + skill_id]
         return "\n".join(lines) + "\n"
     spans = _member_spans(lines, start, end)
     if not spans:
         raise CatalogEditError(f"group {group!r} has no members to append after")
     insert_at = spans[-1][1]
-    lines[insert_at:insert_at] = [
-        _MEMBER_PREFIX + "id: " + skill_id,
-        _MEMBER_CONTINUATION + "optional: true",
-    ]
+    lines[insert_at:insert_at] = [_MEMBER_PREFIX + skill_id]
     return "\n".join(lines) + "\n"
 
 

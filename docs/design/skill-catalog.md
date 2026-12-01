@@ -47,7 +47,7 @@ groups:
 | group | type | source | package | 成员数 |
 |---|---|---|---|---|
 | `first-party` | first-party | — | `agents/skills/dotfiles` | 1 |
-| `solo-skills` | third-party | github | `sunzhenkai/solo-skills` | 22（含 2 optional） |
+| `solo-skills` | third-party | github | `sunzhenkai/solo-skills` | 26（无 optional） |
 | `mattpocock` | third-party | github | `mattpocock/skills` | 10（含 2 optional） |
 | `archify` | third-party | github | `tt-a1i/archify` | 1 optional |
 | `ui-skills` | third-party | github | `ibelick/ui-skills` | 1 optional |
@@ -57,7 +57,7 @@ groups:
 | `taste`（注释掉） | third-party | github | `Leonxlnx/taste-skill` | 0 |
 
 - 2026-09-29：原 first-party 组 `dotfiles` 的 15 个 skill 与第三方组 `task-flow-skills`、`agent-roster` 全部并入 `solo-skills` 组（`dotf-code-explore`→`code-explore`、`dotf-code-review`→`solo-code-review` 改名）；first-party 机制保留，`agents/skills/` 为空。
-- `solo-skills` 组内 `lark-cli` / `role-chat` 标 `optional: true`；`wizard` / `to-questionnaire` / `archify` / `ui-skills-root` / `frontend-slides` / `senv-cli` / `show-me` 同为 optional → 默认不装、sync 会 prune；可经 overlay `enabled_skills` 或 `dotf agents skill apply <id|alias>` 按需启用。`frontend-slides` 另有别名 `ppt`。
+- `solo-skills` 组内全部条目默认安装（无 `optional`）：2026-12-01 去掉 `lark-cli` / `way-to-cr` / `role-review` / `ship` 的 optional 标记，并让重锁自动新增的条目直接进默认安装面。`wizard` / `to-questionnaire` / `archify` / `ui-skills-root` / `frontend-slides` / `senv-cli` / `show-me` 仍为 optional → 默认不装、sync 会 prune；可经 overlay `enabled_skills` 或 `dotf agents skill apply <id|alias>` 按需启用。`frontend-slides` 另有别名 `ppt`。
 - `taste` 组整体注释 → 不自动装、不可经 overlay / `agents apply` 引用；其 lock 条目保留。`dotf skills -i taste-skill` 会把它当普通名字透传给 npx。
 
 ## 4. 核心决策
@@ -148,6 +148,7 @@ owner 前缀由 `(layout, source)` 派生（`agents[:claude]-<source>:<id>`）�
 - 2026-10-14：`ui-templates` 组从编目与 lock 移除（不再依赖 `sunzhenkai/ui-templates-skill`）。
 - 2026-11-18：`ui-templates` 组恢复编目并改为默认安装（三条均不标 optional）；锁升到 `f24d4b6`，`ui-template-apply` 的 17 条 `browser_session` 审计 WARN 经逐条确认后接受。
 - 2026-09-29：first-party skill 迁出至 `sunzhenkai/solo-skills`，`dotfiles` / `task-flow-skills` / `agent-roster` 三组并入单一 `solo-skills` 第三方组；first-party 机制保留（见 `openspec/changes/migrate-first-party-skills-to-solo-skills/`）。
+- 2026-12-01：`solo-skills` 组去掉全部 `optional`（`lark-cli` / `way-to-cr` / `role-review` / `ship` 转默认安装）；重锁发现的新条目改为直接写 `- <id>` 进默认安装面（原为 `- id:` + `optional: true`）。
 - 2026-11-06：`agents/skills/` 重新有内容：4 个项目级 skill（`dotf-init` / `dotf-install` / `dotf-check` / `dotf-repo`）合并为 first-party skill `dotfiles`，默认装到全部 layout（见 `openspec/changes/merge-dotf-skills-into-global-dotfiles/`）。
 
 ## 8. 后续可选项

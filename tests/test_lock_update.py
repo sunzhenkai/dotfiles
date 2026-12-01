@@ -405,7 +405,7 @@ def test_update_lock_drops_entry_whose_subdirectory_disappeared(
     assert "gone" not in catalog
 
 
-def test_update_lock_adds_discovered_sibling_as_optional(tmp_path: Path) -> None:
+def test_update_lock_adds_discovered_sibling_as_default_member(tmp_path: Path) -> None:
     upstream = tmp_path / "upstream"
     _init_repo(upstream)
     (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
@@ -443,7 +443,8 @@ def test_update_lock_adds_discovered_sibling_as_optional(tmp_path: Path) -> None
     assert loaded["fresh"].content_hash == fresh_tree
     assert sorted(audited) == ["demo", "fresh"], "新条目也必须过审计"
     catalog = (dotfiles / "agents" / "skills.yaml").read_text(encoding="utf-8")
-    assert "- id: fresh" in catalog and "optional: true" in catalog
+    assert "      - fresh\n" in catalog
+    assert "optional" not in catalog
 
 
 def test_update_lock_skips_new_entry_when_audit_blocks_it(tmp_path: Path) -> None:

@@ -295,8 +295,8 @@ def _apply_catalog(
 ) -> None:
     """Add discovered ids to their source's group; drop removed ones.
 
-    Optional keeps discovery visible without widening the default install: a
-    promoted upstream directory never reaches an agent home unannounced.
+    A promoted upstream directory lands in the default install like any other
+    catalogued member; commenting it out is the way to keep it uninstalled.
     """
     if not added and not removed:
         return
@@ -323,7 +323,7 @@ def _apply_catalog(
             continue
         for skill_id in skill_ids:
             if skill_id not in catalog_edit.member_ids(text, group):
-                text = catalog_edit.add_optional_member(text, group, skill_id)
+                text = catalog_edit.add_member(text, group, skill_id)
     for item in removed:
         entry = by_id.get(item.id)
         if entry is not None and item.id in catalog_edit.member_ids(text, entry.group):

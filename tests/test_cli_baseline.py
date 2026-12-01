@@ -356,7 +356,7 @@ def test_skills_list_prints_catalog(tmp_home: Path) -> None:
     assert result.returncode == 0
     assert "solo-skills (third-party)" in result.stdout
     assert "  package: https://github.com/sunzhenkai/solo-skills" in result.stdout
-    assert "  lark-cli (optional)" in result.stdout
+    assert "  lark-cli\n" in result.stdout
     assert "  frontend-slides (optional; aliases: ppt)" in result.stdout
     summary = result.stdout.strip().splitlines()[-1]
     assert " skills in " in summary

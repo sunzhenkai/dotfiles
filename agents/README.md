@@ -154,7 +154,7 @@ scripts/lib/dispatch_config.sh agents
 
 第三方编目（`agents/skills.yaml` + `agents/skills.lock.yaml`）：
 
-- `solo-skills`（自有集合，第三方消费）：22 个 skill，`lark-cli`、`role-chat` 标 `optional: true`，其余默认安装
+- `solo-skills`（自有集合，第三方消费）：26 个 skill，全部默认安装（2026-12-01 起无 `optional` 条目）
 - `mattpocock/skills` 默认装 `setup-matt-pocock-skills`、`grill-with-docs`、`grilling`、`codebase-design`、`diagnosing-bugs`、`domain-modeling`、`wait-what`、`writing-for-agents`；`wizard`、`to-questionnaire` 标 `optional: true`；注释掉的还有 `to-spec`、`to-tickets`、`implement`、`code-review`、`tdd`、`research`、`wayfinder`
 - optional 的 `ibelick/ui-skills`（`ui-skills-root`）、`zarazhangrui/frontend-slides`（id `frontend-slides`，别名 `ppt`）、`tt-a1i/archify`、`solo-kingdom/senv`（`senv-cli`）、`humanlayer/skills`（`show-me`）
 - `sunzhenkai/ui-templates-skill`：`ui-template-apply`、`ui-template-design`、`ui-template-author` 默认安装（2026-11-18 恢复编目）
