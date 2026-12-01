@@ -17,8 +17,8 @@ from . import registry
 from .config_deploy import (
     ConfigDeployError,
     ConfigOperation,
-    declaration_from_registry,
     compile_config_plan,
+    declarations_from_registry,
 )
 from .config_producers import producer_for
 from .schemas import SchemaError
@@ -74,38 +74,51 @@ def audit_module(
     repo = Path(repo_root).absolute()
     home_path = Path(home).absolute()
     try:
-        declaration = declaration_from_registry(module, repo_root=repo, home=home_path)
+        declarations = declarations_from_registry(module, repo_root=repo, home=home_path)
     except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
         return ConfigModuleAudit(name, "error", "", message=str(exc))
-    target = str(declaration.target)
-    if not include_absent and not os.path.lexists(declaration.target):
+    target = str(declarations[0][1].target)
+    if not include_absent and not any(
+        os.path.lexists(declaration.target) for _config_id, declaration in declarations
+    ):
         return ConfigModuleAudit(name, "skipped", target)
     try:
-        strategy = declaration.strategy
-        producer = (
-            producer_for(name, repo_root=repo, home=home_path)
-            if strategy in {"merge", "render"}
-            else None
-        )
-        plan = compile_config_plan(
-            module,
-            repo_root=repo,
-            home=home_path,
-            state_home=state_home,
-            producer=producer,
-            on_takeover="skip",
-            # Match config_handler's default apply policy: owned local edits are
-            # backed up and overwritten; unowned divergent targets stay conflicts.
-            on_conflict="backup",
-        )
-        status = plan.status
-        if status != "conflict" and any(
-            operation.operation == "migrate-link" for operation in plan.operations
-        ):
-            # Legacy symlink materialization is a separate, explicit decision;
-            # routine drift apply must not silently turn links into copies.
-            status = "migration"
-        return ConfigModuleAudit(name, status, target, plan.operations)
+        operations: list[ConfigOperation] = []
+        statuses: set[str] = set()
+        for config_id, declaration in declarations:
+            strategy = declaration.strategy
+            producer = (
+                producer_for(name, repo_root=repo, home=home_path, config_id=config_id)
+                if strategy in {"merge", "render"}
+                else None
+            )
+            plan = compile_config_plan(
+                module,
+                repo_root=repo,
+                home=home_path,
+                state_home=state_home,
+                producer=producer,
+                on_takeover="skip",
+                # Match config_handler's default apply policy: owned local edits are
+                # backed up and overwritten; unowned divergent targets stay conflicts.
+                on_conflict="backup",
+                declaration=declaration,
+            )
+            status = plan.status
+            if status != "conflict" and any(
+                operation.operation == "migrate-link" for operation in plan.operations
+            ):
+                # Legacy symlink materialization is a separate, explicit decision;
+                # routine drift apply must not silently turn links into copies.
+                status = "migration"
+            statuses.add(status)
+            operations.extend(plan.operations)
+        overall = "unchanged"
+        for candidate in ("conflict", "migration", "changed"):
+            if candidate in statuses:
+                overall = candidate
+                break
+        return ConfigModuleAudit(name, overall, target, tuple(operations))
     except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
         return ConfigModuleAudit(name, "error", target, message=str(exc))
 

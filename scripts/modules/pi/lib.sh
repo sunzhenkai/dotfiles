@@ -14,7 +14,7 @@ PI_DEFAULT_PACKAGES=(
   "npm:pi-subagents"
   "npm:pi-powerline-footer"
   "npm:pi-web-access"
-  # 两者都注册 web_search，后加载者生效，顺序不要调换
+  # 两者同名注册 web_search，由 agents/vendors/pi/web-search.json 将 pi-web-access 改名为 web_search_access 共存
   "npm:pi-web-search"
   "npm:@juicesharp/rpiv-ask-user-question"
   "npm:pi-background-tasks"

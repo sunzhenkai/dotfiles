@@ -15,8 +15,8 @@ dotf pi -i
    - `npm:pi-goal-x` — 目标管理（/goal 规划 + 独立完成度 auditor；2026-09-27 替换 @ogulcancelik/pi-goal，后者已入退役表）
    - `npm:pi-subagents` — 子代理委派
    - `npm:pi-powerline-footer` — 可配置 status footer；仓库默认 `powerline.preset=full` + `cache_read.format=both`（上/下 token、缓存量与命中率）
-   - `npm:pi-web-access` — 网页搜索 / 抓取 / PDF / 视频理解
-   - `npm:pi-web-search` — provider 原生网页搜索（Gemini / xAI / OpenAI / Anthropic / DeepSeek / OpenCode 等，按当前模型走厂商自带搜索）。与 `pi-web-access` 同名注册 `web_search`，Pi 按加载顺序后者覆盖，故排在它之后、只保留这里的实现
+   - `npm:pi-web-access` — 网页搜索 / 抓取 / PDF / 视频理解（通过 `web-search.json` 将搜索工具改名为 `web_search_access`，避免与 `pi-web-search` 冲突）
+   - `npm:pi-web-search` — provider 原生网页搜索（Gemini / xAI / OpenAI / Anthropic / DeepSeek / OpenCode 等，按当前模型走厂商自带搜索；仅支持原生搜索模型）。与 `pi-web-access` 通过 `web-search.json` 改名后共存，两边功能均保留
    - `npm:@juicesharp/rpiv-ask-user-question` — 结构化提问工具
    - `npm:pi-background-tasks` — 后台任务 / 委派
    - `npm:pi-simplify` — 改动代码的简洁性审查
@@ -52,6 +52,7 @@ dotf pi -c
 | 文件 | 行为 |
 |------|------|
 | `settings.json` | `packages` 取仓库默认与本机已装的**并集**；托管键（`quietStartup: true` 等布尔、`powerline`）由仓库强制；其余键（`defaultModel`、`defaultProvider`、`theme`、`lastChangelogVersion` 等）保留本机 |
+| `web-search.json` | 经 `merge` 分别写入 `~/.config/pi/web-search.json`（有 `XDG_CONFIG_HOME` 时生效）与 `~/.pi/web-search.json`（无 `XDG_CONFIG_HOME` 时回退），强制托管 `toolNames.webSearch: "web_search_access"`，保留 `ssrf` / API key / `proxy` 等本机键；不写入 `~/.pi/agent/web-search.json` 以免与 `pi-web-search` 的专用模型配置冲突 |
 | `extensions/exit.ts` | 本地扩展：注册 `/exit` 命令退出 pi（`ctx.shutdown()`） |
 | `extensions/bash-summary.ts` | 本地扩展：为内置 `bash` 工具补充结构化 `description` 参数（委派原生 `createBashToolDefinition` 执行，保留 `ctx.cwd` 与输出 schema），由模型直接提供语义摘要 |
 | `extensions/compact-output.ts` | 本地扩展：极简输出渲染（`renderShell: "self"` + `renderCall`/`renderResult` 合并），默认 `quiet` 模式通过 `setHiddenThinkingLabel("")` 彻底隐藏 `Thinking...` 占位并折叠成功工具行，仅在工作指示器（`setWorkingMessage`）实时显示当前工具；失败附末 3 行，展开（`Ctrl+O`）附带完整命令与输出；支持 `/compact-output [quiet\|compact\|off\|status]` 在静默、单行摘要与原生输出间切换；问答工具直通原生渲染，不影响模型收到的输出 |

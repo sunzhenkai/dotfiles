@@ -335,3 +335,84 @@ def test_cli_and_shell_accessors_expose_metadata(repo_root: Path) -> None:
         "cache graphs plugins sessions history graphs.edn",
         "",
     ]
+
+
+def test_extra_configs_validation_rules(tmp_path: Path) -> None:
+    primary_dir = tmp_path / "primary"
+    primary_dir.mkdir()
+    extra_file = tmp_path / "extra.json"
+    extra_file.write_text('{"a": 1}\n', encoding="utf-8")
+
+    base_extra = {
+        "id": "extra-one",
+        "source": str(extra_file),
+        "target": "~/.config/app/extra.json",
+        "strategy": "merge",
+        "writable": True,
+        "sensitive": True,
+        "target_mode": "0600",
+        "preserve": [],
+        "exclude": [],
+    }
+    valid_mod = {
+        "name": "sample",
+        "kind": "config",
+        "doctor": True,
+        "config": _config(primary_dir, target="~/.app/agent"),
+        "extra_configs": [base_extra],
+    }
+    assert modules.validate_registry([valid_mod], profiles_data={"profiles": {}}, strict_handlers=False) == []
+
+    no_primary = {
+        "name": "sample",
+        "kind": "binary",
+        "install": True,
+        "doctor": True,
+        "extra_configs": [base_extra],
+    }
+    errs = modules.validate_registry([no_primary], profiles_data={"profiles": {}}, strict_handlers=False)
+    assert any("必须同时声明主 config" in e for e in errs)
+
+    dup_id = {
+        "name": "sample",
+        "kind": "config",
+        "doctor": True,
+        "config": _config(primary_dir, target="~/.app/agent"),
+        "extra_configs": [
+            base_extra,
+            {**base_extra, "target": "~/.app/other.json"},
+        ],
+    }
+    errs = modules.validate_registry([dup_id], profiles_data={"profiles": {}}, strict_handlers=False)
+    assert any("重复 id" in e for e in errs)
+
+    bad_id = {
+        "name": "sample",
+        "kind": "config",
+        "doctor": True,
+        "config": _config(primary_dir, target="~/.app/agent"),
+        "extra_configs": [{**base_extra, "id": "Bad/Id"}],
+    }
+    errs = modules.validate_registry([bad_id], profiles_data={"profiles": {}}, strict_handlers=False)
+    assert any("id 必须匹配" in e for e in errs)
+
+    overlap_primary = {
+        "name": "sample",
+        "kind": "config",
+        "doctor": True,
+        "config": _config(primary_dir, target="~/.app/agent"),
+        "extra_configs": [{**base_extra, "target": "~/.app/agent/extra.json"}],
+    }
+    errs = modules.validate_registry([overlap_primary], profiles_data={"profiles": {}}, strict_handlers=False)
+    assert any("重叠" in e for e in errs)
+
+
+def test_pi_registry_declares_web_search_extra_configs() -> None:
+    pi_mod = next(mod for mod in modules.load_registry() if mod["name"] == "pi")
+    assert "web-search.json" in modules.module_exclude(pi_mod)
+    extras = modules.module_extra_configs(pi_mod)
+    assert [entry["id"] for entry in extras] == ["web-search-xdg", "web-search-legacy"]
+    assert [entry["target"] for entry in extras] == [
+        "~/.config/pi/web-search.json",
+        "~/.pi/web-search.json",
+    ]

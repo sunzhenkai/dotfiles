@@ -401,6 +401,38 @@ def _pi_factory(repo_root: Path):
     return produce
 
 
+def pi_web_search_merge(
+    existing: Mapping[str, Any] | None,
+    managed: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Overlay dotf-managed Pi web-search.json keys while preserving local config."""
+    result = dict(existing or {})
+    for key, value in managed.items():
+        if key == "toolNames" and isinstance(value, Mapping):
+            existing_names = result.get("toolNames")
+            merged_names = dict(existing_names) if isinstance(existing_names, Mapping) else {}
+            for name_key, name_value in value.items():
+                merged_names[name_key] = name_value
+            result["toolNames"] = merged_names
+        else:
+            result[key] = value
+    return result
+
+
+def _pi_web_search_factory():
+    def produce(context: ProducerContext) -> ProducedContent:
+        managed = _json_object(context.source_files["."], label="Pi source web-search.json")
+        actual_raw = context.actual_files.get(".")
+        actual = _json_object(actual_raw, label="Pi target web-search.json")
+        return ProducedContent(
+            pi_web_search_merge(actual, managed),
+            format="json",
+            reconcile_owned=actual_raw is not None,
+        )
+
+    return produce
+
+
 def _antigravity_factory(home: Path):
     """Expand the `@HOME@` placeholder Antigravity's skills.json requires absolute.
 
@@ -424,11 +456,21 @@ def _antigravity_factory(home: Path):
 
 
 def producer_for(
-    module_name: str, *, repo_root: os.PathLike[str] | str, home: os.PathLike[str] | str
+    module_name: str,
+    *,
+    repo_root: os.PathLike[str] | str,
+    home: os.PathLike[str] | str,
+    config_id: str | None = None,
 ):
     """Return the reviewed pure producer for one merge/render declaration."""
     repo = Path(repo_root).absolute()
     home_path = Path(home).absolute()
+    if config_id is not None:
+        if module_name == "pi" and config_id in {"web-search-xdg", "web-search-legacy"}:
+            return _pi_web_search_factory()
+        raise ConfigDeployError(
+            f"strategy module {module_name} extra config {config_id!r} has no reviewed pure producer"
+        )
     factories = {
         "agents": _copy_single,
         "kimi-code": _preserve_single,

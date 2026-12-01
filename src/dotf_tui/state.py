@@ -118,7 +118,15 @@ def _manifest_status_for_module(
     if not isinstance(items, list):
         return "unknown"
     owner_match = f"{owner_prefix}:{module}"
-    owners = [it for it in items if isinstance(it, dict) and it.get("owner", "").startswith(owner_match)]
+    owners = [
+        it
+        for it in items
+        if isinstance(it, dict)
+        and (
+            it.get("owner") == owner_match
+            or str(it.get("owner", "")).startswith(f"{owner_match}:")
+        )
+    ]
     if not owners:
         return "missing"
     statuses: set[str] = set()

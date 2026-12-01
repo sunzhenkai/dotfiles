@@ -39,7 +39,7 @@ def test_agents_install_plan_expands_tools() -> None:
     document = json.loads(r.stdout)
     assert document["header"] == "DOTF_EXECUTION_PLAN"
     planned = {(action["action"], action["module"]) for action in document["actions"]}
-    for tool in ("cursor", "opencode", "codex", "kimi-code", "pi", "zcode", "claude-code", "claude-plugins", "antigravity"):
+    for tool in ("cursor", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity"):
         assert ("install", tool) in planned
     # 已移除的 vendor 不进安装计划
     assert ("install", "claude") not in planned
@@ -56,7 +56,7 @@ def test_removed_vendors_not_in_tools_or_bundle() -> None:
     assert "kiro" not in TOOLS
     bundle = (ROOT / "src" / "dotf_core" / "planner.py").read_text(encoding="utf-8")
     assert (
-        'AGENTS_INSTALL_BUNDLE = ("cursor", "opencode", "codex", "kimi-code", "pi", "zcode", "claude-code", "claude-plugins", "antigravity")'
+        'AGENTS_INSTALL_BUNDLE = ("cursor", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity")'
         in bundle
     )
 

@@ -423,13 +423,14 @@ def _parse_mode(value: Any) -> int:
     return mode
 
 
-def declaration_from_registry(
-    module: Mapping[str, Any], *, repo_root: os.PathLike[str] | str, home: os.PathLike[str] | str
+def _declaration_from_config(
+    owner: str,
+    config: Mapping[str, Any],
+    *,
+    repo_root: Path,
+    home: Path,
 ) -> ConfigDeclaration:
-    """Compile one already-validated registry module without module-name policy."""
-    name = module.get("name")
-    config = module.get("config")
-    if not isinstance(name, str) or not name or not isinstance(config, Mapping):
+    if not isinstance(config, Mapping):
         raise ConfigDeployError("module has no valid config declaration")
     strategy = config.get("strategy")
     if strategy not in {"copy", "merge", "render", "symlink"}:
@@ -442,23 +443,21 @@ def declaration_from_registry(
     target_raw = config.get("target")
     if not isinstance(source_raw, str) or not isinstance(target_raw, str):
         raise ConfigDeployError("registry config paths are invalid")
-    repo = Path(repo_root).absolute()
-    home_path = Path(home).absolute()
     source = Path(source_raw)
     if not source.is_absolute():
-        source = repo / source
+        source = repo_root / source
     if target_raw == "~":
-        target = home_path
+        target = home
     elif target_raw.startswith("~/"):
-        target = home_path / target_raw[2:]
+        target = home / target_raw[2:]
     else:
         target = Path(target_raw)
         if not target.is_absolute():
-            target = home_path / target
-    source = assert_path_confined(repo, source)
-    target = assert_path_confined(home_path, target)
+            target = home / target
+    source = assert_path_confined(repo_root, source)
+    target = assert_path_confined(home, target)
     try:
-        target.relative_to(repo)
+        target.relative_to(repo_root)
     except ValueError:
         pass
     else:
@@ -469,7 +468,7 @@ def declaration_from_registry(
     preserve = tuple(_safe_relative(item) for item in config.get("preserve", ()))
     exclude = tuple(_safe_relative(item) for item in config.get("exclude", ()))
     return ConfigDeclaration(
-        owner=f"{_OWNER_PREFIX}{name}",
+        owner=owner,
         source=source,
         target=target,
         strategy=strategy,
@@ -479,6 +478,59 @@ def declaration_from_registry(
         preserve=preserve,
         exclude=exclude,
     )
+
+
+def declaration_from_registry(
+    module: Mapping[str, Any], *, repo_root: os.PathLike[str] | str, home: os.PathLike[str] | str
+) -> ConfigDeclaration:
+    """Compile one already-validated registry module without module-name policy."""
+    name = module.get("name")
+    config = module.get("config")
+    if not isinstance(name, str) or not name or not isinstance(config, Mapping):
+        raise ConfigDeployError("module has no valid config declaration")
+    return _declaration_from_config(
+        f"{_OWNER_PREFIX}{name}",
+        config,
+        repo_root=Path(repo_root).absolute(),
+        home=Path(home).absolute(),
+    )
+
+
+def declarations_from_registry(
+    module: Mapping[str, Any], *, repo_root: os.PathLike[str] | str, home: os.PathLike[str] | str
+) -> list[tuple[str | None, ConfigDeclaration]]:
+    """Compile the primary declaration plus any ``extra_configs`` for one module."""
+    name = module.get("name")
+    if not isinstance(name, str) or not name:
+        raise ConfigDeployError("module has no valid config declaration")
+    repo = Path(repo_root).absolute()
+    home_path = Path(home).absolute()
+    result: list[tuple[str | None, ConfigDeclaration]] = [
+        (None, declaration_from_registry(module, repo_root=repo, home=home_path))
+    ]
+    extra_raw = module.get("extra_configs")
+    if extra_raw is None:
+        return result
+    if not isinstance(extra_raw, list):
+        raise ConfigDeployError("module extra_configs must be a list")
+    for entry in extra_raw:
+        if not isinstance(entry, Mapping):
+            raise ConfigDeployError("module extra_configs entry must be a mapping")
+        cfg_id = entry.get("id")
+        if not isinstance(cfg_id, str) or not cfg_id:
+            raise ConfigDeployError("module extra_configs entry is missing id")
+        result.append(
+            (
+                cfg_id,
+                _declaration_from_config(
+                    f"{_OWNER_PREFIX}{name}:{cfg_id}",
+                    entry,
+                    repo_root=repo,
+                    home=home_path,
+                ),
+            )
+        )
+    return result
 
 
 def _state_home(home: Path, state_home: os.PathLike[str] | str | None) -> Path:
@@ -1048,6 +1100,7 @@ def compile_config_plan(
     producer: ContentProducer | None = None,
     on_takeover: OnTakeover = "skip",
     on_conflict: OnConflict = "block",
+    declaration: ConfigDeclaration | None = None,
 ) -> ConfigPlan:
     """Compile a plan without creating directories, locks, backups, or files."""
     if on_takeover not in ("skip", "backup"):
@@ -1060,7 +1113,8 @@ def compile_config_plan(
         )
     repo = Path(repo_root).absolute()
     home_path = Path(home).absolute()
-    declaration = declaration_from_registry(module, repo_root=repo, home=home_path)
+    if declaration is None:
+        declaration = declaration_from_registry(module, repo_root=repo, home=home_path)
     state = _state_home(home_path, state_home)
     state_dir, manifest_path, _lock_path = _manifest_paths(home_path, state)
     manifest, manifest_digest = _read_manifest(home_path, state)
@@ -1792,6 +1846,7 @@ def deploy_config(
     run_id: str | None = None,
     on_takeover: OnTakeover = "skip",
     on_conflict: OnConflict = "block",
+    declaration: ConfigDeclaration | None = None,
 ) -> ConfigApplyResult:
     plan = compile_config_plan(
         module,
@@ -1801,6 +1856,7 @@ def deploy_config(
         producer=producer,
         on_takeover=on_takeover,
         on_conflict=on_conflict,
+        declaration=declaration,
     )
     return apply_config_plan(
         plan,
@@ -1809,6 +1865,10 @@ def deploy_config(
         state_home=state_home,
         run_id=run_id,
     )
+
+
+def _matches_module_owner(item_owner: str, owner: str) -> bool:
+    return item_owner == owner or item_owner.startswith(f"{owner}:")
 
 
 def deconfig_owned(
@@ -1830,7 +1890,7 @@ def deconfig_owned(
     conflicts = 0
     with _ManifestLock(home_path, state):
         current_manifest, _digest = _read_manifest(home_path, state)
-        owned = [item for item in current_manifest.items if item.owner == owner]
+        owned = [item for item in current_manifest.items if _matches_module_owner(item.owner, owner)]
         if not owned:
             return ConfigApplyResult(
                 status="unchanged",
@@ -1840,7 +1900,9 @@ def deconfig_owned(
                 backups=(),
                 manifest=_manifest_paths(home_path, state)[1],
             )
-        kept: list[ManagedItem] = [item for item in current_manifest.items if item.owner != owner]
+        kept: list[ManagedItem] = [
+            item for item in current_manifest.items if not _matches_module_owner(item.owner, owner)
+        ]
         for item in owned:
             target = Path(item.target)
             kind, content, _stat = _inspect_expected_target(home_path, target)

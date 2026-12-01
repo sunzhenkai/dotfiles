@@ -8,10 +8,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-from dotf_core.config_producers import pi_settings_merge as merge  # noqa: E402
+from dotf_core import config_handler  # noqa: E402
+from dotf_core.config_audit import audit_module  # noqa: E402
+from dotf_core.config_deploy import deconfig_owned  # noqa: E402
+from dotf_core.config_producers import (  # noqa: E402
+    pi_settings_merge as merge,
+    pi_web_search_merge,
+)
+from dotf_core.registry import find_module, load_registry  # noqa: E402
 
 VENDOR = ROOT / "agents" / "vendors" / "pi"
 VENDOR_SETTINGS = VENDOR / "settings.json"
+VENDOR_WEB_SEARCH = VENDOR / "web-search.json"
 
 
 def _vendor() -> dict:
@@ -56,8 +64,8 @@ def test_vendor_packages_are_declared_defaults() -> None:
 
 
 def test_web_search_packages_ordered_so_provider_native_wins() -> None:
-    # pi-web-access 与 pi-web-search 都注册 web_search；Pi 按 packages 顺序
-    # 加载扩展，后注册者覆盖，pi-web-search 必须排在后面。
+    # pi-web-access 与 pi-web-search 共存：前者通过 web-search.json 改名为
+    # web_search_access，后者注册 web_search；仍保持 pi-web-search 在后。
     packages = _vendor()["packages"]
     assert packages.index("npm:pi-web-search") > packages.index("npm:pi-web-access")
 
@@ -220,3 +228,149 @@ def test_append_system_prompt_guides_progress_and_cd() -> None:
     assert "description" in text
     assert not re.search(r"\bsk-[A-Za-z0-9]{8,}\b", text)
     assert not re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)
+
+
+def test_vendor_web_search_renames_tool_without_provider_or_secrets() -> None:
+    text = VENDOR_WEB_SEARCH.read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert data == {"toolNames": {"webSearch": "web_search_access"}}
+    assert "provider" not in data
+    assert "model" not in data
+    assert not re.search(r"\bsk-[A-Za-z0-9]{8,}\b", text)
+    assert not re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)
+
+
+def test_pi_web_search_merge_preserves_local_fields_and_renames_web_search() -> None:
+    managed = json.loads(VENDOR_WEB_SEARCH.read_text(encoding="utf-8"))
+    assert pi_web_search_merge(None, managed) == {
+        "toolNames": {"webSearch": "web_search_access"}
+    }
+
+    existing = {
+        "toolNames": {"webSearch": "web_search_multi", "fetchContent": "fetch_page"},
+        "ssrf": {"allowRanges": ["198.18.0.0/15"]},
+        "proxy": "http://127.0.0.1:7890",
+        "exaApiKey": "local-placeholder",
+    }
+    out = pi_web_search_merge(existing, managed)
+    assert out["toolNames"] == {
+        "webSearch": "web_search_access",
+        "fetchContent": "fetch_page",
+    }
+    assert out["ssrf"] == {"allowRanges": ["198.18.0.0/15"]}
+    assert out["proxy"] == "http://127.0.0.1:7890"
+    assert out["exaApiKey"] == "local-placeholder"
+    assert pi_web_search_merge(out, managed) == out
+
+
+def test_pi_config_handler_deploys_web_search_without_touching_agent_dir(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    state = tmp_path / "state"
+
+    rc = config_handler.main(
+        ["pi", "--repo-root", str(ROOT), "--home", str(home), "--state-home", str(state)]
+    )
+    assert rc == 0
+
+    assert (home / ".pi" / "agent" / "settings.json").is_file()
+    assert not (home / ".pi" / "agent" / "web-search.json").exists()
+
+    for target in (
+        home / ".config" / "pi" / "web-search.json",
+        home / ".pi" / "web-search.json",
+    ):
+        assert target.is_file()
+        assert (target.stat().st_mode & 0o777) == 0o600
+        assert json.loads(target.read_text(encoding="utf-8")) == {
+            "toolNames": {"webSearch": "web_search_access"}
+        }
+
+
+def test_pi_config_handler_takeover_and_reconcile_preserve_local_web_search(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    state = home / ".local" / "state"
+    xdg_target = home / ".config" / "pi" / "web-search.json"
+    xdg_target.parent.mkdir(parents=True)
+    xdg_target.write_text(
+        json.dumps(
+            {
+                "toolNames": {"webSearch": "web_search_multi"},
+                "ssrf": {"allowRanges": ["198.18.0.0/15"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("DOTF_TAKEOVER", "backup")
+    rc = config_handler.main(
+        [
+            "pi",
+            "--repo-root",
+            str(ROOT),
+            "--home",
+            str(home),
+            "--state-home",
+            str(state),
+            "--run-id",
+            "run-takeover",
+        ]
+    )
+    assert rc == 0
+    assert json.loads(xdg_target.read_text(encoding="utf-8")) == {
+        "toolNames": {"webSearch": "web_search_access"},
+        "ssrf": {"allowRanges": ["198.18.0.0/15"]},
+    }
+    backups = list((state / "dotf" / "backups" / "run-takeover").rglob("*"))
+    assert any(
+        b.is_file()
+        and b.name.startswith("web-search.json.")
+        and "web_search_multi" in b.read_text(encoding="utf-8")
+        for b in backups
+    )
+
+    # Append a local key after takeover and re-run; reconcile_owned must keep it.
+    updated = json.loads(xdg_target.read_text(encoding="utf-8"))
+    updated["proxy"] = "http://127.0.0.1:7890"
+    xdg_target.write_text(json.dumps(updated), encoding="utf-8")
+
+    rc = config_handler.main(
+        ["pi", "--repo-root", str(ROOT), "--home", str(home), "--state-home", str(state)]
+    )
+    assert rc == 0
+    assert json.loads(xdg_target.read_text(encoding="utf-8")) == {
+        "toolNames": {"webSearch": "web_search_access"},
+        "ssrf": {"allowRanges": ["198.18.0.0/15"]},
+        "proxy": "http://127.0.0.1:7890",
+    }
+
+
+def test_pi_audit_and_deconfig_cover_extra_configs(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    state = home / ".local" / "state"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    pi_mod = find_module(load_registry(ROOT / "modules.yaml"), "pi")
+    assert pi_mod is not None
+
+    before = audit_module(pi_mod, repo_root=ROOT, home=home, state_home=state)
+    assert before.status == "changed"
+
+    rc = config_handler.main(
+        ["pi", "--repo-root", str(ROOT), "--home", str(home), "--state-home", str(state)]
+    )
+    assert rc == 0
+
+    after = audit_module(pi_mod, repo_root=ROOT, home=home, state_home=state)
+    assert after.status == "unchanged"
+
+    deconfig_res = deconfig_owned(
+        "pi", repo_root=ROOT, home=home, state_home=state, run_id="run-deconfig"
+    )
+    assert deconfig_res.status == "changed"
+    assert not (home / ".pi" / "agent" / "settings.json").exists()
+    assert not (home / ".config" / "pi" / "web-search.json").exists()
+    assert not (home / ".pi" / "web-search.json").exists()

@@ -16,6 +16,7 @@ from .config_deploy import (
     OnTakeover,
     _load_registry_module,
     compile_config_plan,
+    declarations_from_registry,
     deploy_config,
     takeover_targets,
 )
@@ -96,8 +97,8 @@ def _confirm_takeover(targets: list[str], *, tty_in: TextIO, tty_out: TextIO) ->
     return answer in {"y", "yes"}
 
 
-def decide_takeover(plan, *, compile_backup) -> OnTakeover:
-    """Resolve skip/backup for a plan blocked by unowned divergent files.
+def _decide_takeover_many(plans: list[ConfigPlan], *, compile_backups) -> OnTakeover:
+    """Resolve skip/backup for one or more plans blocked by unowned divergent files.
 
     Explicit DOTF_TAKEOVER wins without prompting; otherwise one aggregated
     confirmation runs on the controlling TTY. Non-TTY stays fail closed.
@@ -105,7 +106,7 @@ def decide_takeover(plan, *, compile_backup) -> OnTakeover:
     policy = _on_takeover_from_env()
     if policy is not None:
         return policy
-    if not plan.conflicts:
+    if not any(plan.conflicts for plan in plans):
         return "skip"
     streams = _interactive_tty()
     if streams is None:
@@ -114,8 +115,9 @@ def decide_takeover(plan, *, compile_backup) -> OnTakeover:
     try:
         # Probe with backup to enumerate exactly which conflicts Takeover can
         # resolve; symlink/type/foreign-owner conflicts stay blocked either way.
-        backup_plan: ConfigPlan = compile_backup()
-        candidates = list(takeover_targets(backup_plan))
+        candidates: list[str] = []
+        for backup_plan in compile_backups():
+            candidates.extend(takeover_targets(backup_plan))
         if not candidates:
             return "skip"
         if _confirm_takeover(candidates, tty_in=tty_in, tty_out=tty_out):
@@ -124,6 +126,11 @@ def decide_takeover(plan, *, compile_backup) -> OnTakeover:
     finally:
         tty_in.close()
         tty_out.close()
+
+
+def decide_takeover(plan, *, compile_backup) -> OnTakeover:
+    """Resolve skip/backup for a plan blocked by unowned divergent files."""
+    return _decide_takeover_many([plan], compile_backups=lambda: [compile_backup()])
 
 
 def _display_path(target: str, home: str) -> str:
@@ -141,13 +148,13 @@ def _preserved_targets(plan: ConfigPlan) -> list[str]:
     ]
 
 
-def _drift_backup_warning(result: ConfigApplyResult, home: str) -> str | None:
+def _drift_backup_warning(drift_backups: tuple[tuple[str, Path], ...] | list[tuple[str, Path]], home: str) -> str | None:
     # 一行汇总：handler_common.sh 只把第一条 warning 拼进结果行。
-    if not result.drift_backups:
+    if not drift_backups:
         return None
     pairs = "；".join(
         f"{_display_path(target, home)} → {_display_path(str(backup), home)}"
-        for target, backup in result.drift_backups
+        for target, backup in drift_backups
     )
     return f"warning: 本地改动已备份后覆盖（--on-conflict=block 可改为拒绝）: {pairs}"
 
@@ -158,49 +165,65 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("HOME is required")
     repo = Path(args.repo_root).absolute()
     module = _load_registry_module(repo, args.module)
-    strategy = module["config"]["strategy"]
-    producer = None
-    if strategy in {"merge", "render"}:
-        producer = producer_for(args.module, repo_root=repo, home=args.home)
-
-    def compile_plan(on_takeover: OnTakeover) -> ConfigPlan:
-        return compile_config_plan(
-            module,
-            repo_root=repo,
-            home=args.home,
-            state_home=args.state_home,
-            producer=producer,
-            on_takeover=on_takeover,
-            on_conflict=on_conflict,
+    entries: list[tuple[Any, Any]] = []
+    for config_id, declaration in declarations_from_registry(module, repo_root=repo, home=args.home):
+        producer = (
+            producer_for(args.module, repo_root=repo, home=args.home, config_id=config_id)
+            if declaration.strategy in {"merge", "render"}
+            else None
         )
+        entries.append((declaration, producer))
+
+    def compile_plans(on_takeover: OnTakeover) -> list[ConfigPlan]:
+        return [
+            compile_config_plan(
+                module,
+                repo_root=repo,
+                home=args.home,
+                state_home=args.state_home,
+                producer=producer,
+                on_takeover=on_takeover,
+                on_conflict=on_conflict,
+                declaration=declaration,
+            )
+            for declaration, producer in entries
+        ]
 
     try:
         on_conflict = _on_conflict_from_env()
-        plan = compile_plan("skip")
-        on_takeover = decide_takeover(plan, compile_backup=lambda: compile_plan("backup"))
-        result = deploy_config(
-            module,
-            repo_root=repo,
-            home=args.home,
-            state_home=args.state_home,
-            producer=producer,
-            run_id=args.run_id,
-            on_takeover=on_takeover,
-            on_conflict=on_conflict,
+        plans = compile_plans("skip")
+        on_takeover = _decide_takeover_many(
+            plans, compile_backups=lambda: compile_plans("backup")
         )
+        results = [
+            deploy_config(
+                module,
+                repo_root=repo,
+                home=args.home,
+                state_home=args.state_home,
+                producer=producer,
+                run_id=args.run_id,
+                on_takeover=on_takeover,
+                on_conflict=on_conflict,
+                declaration=declaration,
+            )
+            for declaration, producer in entries
+        ]
     except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
         print(f"config deploy failed: {exc}", file=sys.stderr)
         return 1
-    drift_warning = _drift_backup_warning(result, args.home)
+    all_drift_backups = [pair for res in results for pair in res.drift_backups]
+    drift_warning = _drift_backup_warning(all_drift_backups, args.home)
     if drift_warning:
         print(drift_warning, file=sys.stderr)
-    for target in _preserved_targets(plan):
-        print(
-            "warning: 保留不再托管的目标（本地有改动或类型不安全，未删除）: "
-            + _display_path(target, args.home),
-            file=sys.stderr,
-        )
-    print(result.status)
+    for plan in plans:
+        for target in _preserved_targets(plan):
+            print(
+                "warning: 保留不再托管的目标（本地有改动或类型不安全，未删除）: "
+                + _display_path(target, args.home),
+                file=sys.stderr,
+            )
+    print("changed" if any(res.status == "changed" for res in results) else "unchanged")
     return 0
 
 

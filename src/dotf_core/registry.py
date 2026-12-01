@@ -72,6 +72,7 @@ CONFIG_REQUIRED_KEYS = frozenset(
     {"source", "target", "strategy", "writable", "sensitive", "preserve", "exclude"}
 )
 _MODE_RE = re.compile(r"^(?:0o)?[0-7]{3,4}$", re.IGNORECASE)
+_EXTRA_CONFIG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -175,6 +176,13 @@ def module_sensitive(mod: dict[str, Any]) -> bool | None:
     cfg = mod.get("config")
     value = cfg.get("sensitive") if isinstance(cfg, dict) else None
     return value if isinstance(value, bool) else None
+
+
+def module_extra_configs(mod: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = mod.get("extra_configs")
+    if not isinstance(raw, list):
+        return []
+    return [entry for entry in raw if isinstance(entry, dict)]
 
 
 def load_registry(path: Path | None = None) -> list[dict[str, Any]]:
@@ -542,6 +550,68 @@ def _validate_config_metadata(name: str, cfg: dict[str, Any], errors: list[str])
                 errors.append(f"{name}: 敏感目录 target_mode 不得宽于 0700")
 
 
+def _normalize_target_for_overlap(target: str) -> str:
+    if target == "~":
+        return "~"
+    if target.startswith("~/"):
+        norm = posixpath.normpath(target[2:])
+        return "~" if norm == "." else f"~/{norm}"
+    return posixpath.normpath(target)
+
+
+def _targets_overlap(left: str, right: str) -> bool:
+    l_norm = _normalize_target_for_overlap(left)
+    r_norm = _normalize_target_for_overlap(right)
+    if l_norm == r_norm:
+        return True
+    l_prefix = l_norm if l_norm.endswith("/") else l_norm + "/"
+    r_prefix = r_norm if r_norm.endswith("/") else r_norm + "/"
+    return l_norm.startswith(r_prefix) or r_norm.startswith(l_prefix)
+
+
+def _validate_extra_configs(
+    name: str, cfg: Any, extra_raw: Any, errors: list[str]
+) -> None:
+    if extra_raw is None:
+        return
+    if not isinstance(cfg, dict):
+        errors.append(f"{name}: 声明 extra_configs 时必须同时声明主 config")
+    if not isinstance(extra_raw, list) or not extra_raw:
+        errors.append(f"{name}: extra_configs 必须为非空列表")
+        return
+
+    seen_ids: set[str] = set()
+    targets: list[tuple[str, str]] = []
+    if isinstance(cfg, dict) and isinstance(cfg.get("target"), str) and cfg["target"]:
+        targets.append(("config", cfg["target"]))
+
+    for idx, entry in enumerate(extra_raw):
+        if not isinstance(entry, dict):
+            errors.append(f"{name}.extra_configs[{idx}]: 条目必须为 mapping")
+            continue
+        cfg_id = entry.get("id")
+        if not isinstance(cfg_id, str) or not _EXTRA_CONFIG_ID_RE.fullmatch(cfg_id):
+            errors.append(
+                f"{name}.extra_configs[{idx}]: id 必须匹配 ^[a-z0-9][a-z0-9_-]*$"
+            )
+            continue
+        if cfg_id in seen_ids:
+            errors.append(f"{name}: extra_configs 包含重复 id {cfg_id!r}")
+            continue
+        seen_ids.add(cfg_id)
+
+        rest = {k: v for k, v in entry.items() if k != "id"}
+        _validate_config_metadata(f"{name}.extra_configs[{cfg_id}]", rest, errors)
+        tgt = rest.get("target")
+        if isinstance(tgt, str) and tgt:
+            for prev_label, prev_tgt in targets:
+                if _targets_overlap(prev_tgt, tgt):
+                    errors.append(
+                        f"{name}: extra_configs[{cfg_id}] target {tgt!r} 与 {prev_label} target {prev_tgt!r} 重叠"
+                    )
+            targets.append((f"extra_configs[{cfg_id}]", tgt))
+
+
 def validate_registry(
     modules: list[dict[str, Any]] | None = None,
     *,
@@ -640,6 +710,8 @@ def validate_registry(
                 errors.append(f"{name}: config 必须为 mapping")
             else:
                 _validate_config_metadata(name, cfg, errors)
+
+        _validate_extra_configs(name, cfg, mod.get("extra_configs"), errors)
 
         if is_tool_module(mod) and not has_doctor(mod):
             errors.append(f"{name}: 工具型模块缺少 doctor: true")
