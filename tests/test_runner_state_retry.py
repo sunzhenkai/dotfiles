@@ -140,6 +140,25 @@ def test_secret_reason_is_redacted_on_terminal_json_journal_and_latest(tmp_home:
     assert all(set(item) == execution_state.ACTION_KEYS for item in machine["actions"])
 
 
+def test_one_character_sensitive_env_value_does_not_corrupt_journal(tmp_home: Path, tmp_path: Path) -> None:
+    handlers = tmp_path / "handlers"
+    _handler(handlers, "first", "install", 'dotf_result_changed "done"\n')
+    plan = tmp_path / "plan.json"
+    write_test_plan(plan, handlers, [("install", "first")])
+    result = _run(
+        tmp_home, plan, handlers, "--json",
+        extra_env={"ZCODE_SERVER_CREDENTIAL_FORMAT": "2"},
+    )
+    assert result.returncode == 0, result.stderr
+    summary = _latest(tmp_home)
+    assert execution_state.RUN_ID_RE.fullmatch(summary["run_id"])
+    journal_path, journal = _journal(tmp_home, summary)
+    assert journal["run_id"] == summary["run_id"]
+    assert journal["plan_hash"] == summary["plan_hash"]
+    assert journal["complete"] is True and journal["status"] == "completed"
+    assert summary["journal"] == f"runs/{summary['run_id']}.json"
+
+
 def test_sigterm_preserves_completed_marks_current_interrupted_and_updates_latest(tmp_home: Path, tmp_path: Path) -> None:
     handlers = tmp_path / "handlers"
     _handler(handlers, "first", "install", 'dotf_result_changed "done"\n')
