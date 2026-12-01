@@ -257,9 +257,9 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/7c0c502107085c430740e61415d08c2c6596fa32
   - id: archify
     source: https://github.com/tt-a1i/archify
-    revision: 601d044fcdd86d034e8af0f22807d086e10f3b82
+    revision: 3dccf81688933b5a019b2487c806ccf2c54e840b
     subdirectory: archify
-    content_hash: faa40e81c59b987110eb8a490e5ceb97320794e70d1ac0ca254d1026943924a8
+    content_hash: eb7dd24310f7f35499da154f720954828967b80c17c48c8667f3931c8ceec539
     license:
       spdx: MIT
       file: LICENSE
@@ -268,7 +268,7 @@ skills:
       status: approved
       date: '2026-12-01'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/tt-a1i/archify/commit/601d044fcdd86d034e8af0f22807d086e10f3b82
+      evidence: https://github.com/tt-a1i/archify/commit/3dccf81688933b5a019b2487c806ccf2c54e840b
   - id: code-review
     source: https://github.com/mattpocock/skills
     revision: fe3b143d813e0d9f0b22531e4e4c5f239745d643
@@ -775,7 +775,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/7c0c502107085c430740e61415d08c2c6596fa32
   - id: archify-pr
     source: https://github.com/tt-a1i/archify
-    revision: 601d044fcdd86d034e8af0f22807d086e10f3b82
+    revision: 3dccf81688933b5a019b2487c806ccf2c54e840b
     subdirectory: archify-pr
     content_hash: 87c55b65c9f9dd96de325597bcc0e2a5ab4da5033ce019f563da2cb1107e7f32
     license:
