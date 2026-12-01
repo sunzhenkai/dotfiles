@@ -50,14 +50,13 @@ groups:
 | `solo-skills` | third-party | github | `sunzhenkai/solo-skills` | 26（无 optional） |
 | `mattpocock` | third-party | github | `mattpocock/skills` | 10（含 2 optional） |
 | `archify` | third-party | github | `tt-a1i/archify` | 1 optional |
-| `ui-skills` | third-party | github | `ibelick/ui-skills` | 1 optional |
 | `frontend-slides` | third-party | github | `zarazhangrui/frontend-slides` | 1 optional（别名 `ppt`） |
 | `senv` | third-party | github | `solo-kingdom/senv` | 1 optional |
 | `show-me` | third-party | github | `humanlayer/skills` | 1 optional |
 | `taste`（注释掉） | third-party | github | `Leonxlnx/taste-skill` | 0 |
 
 - 2026-09-29：原 first-party 组 `dotfiles` 的 15 个 skill 与第三方组 `task-flow-skills`、`agent-roster` 全部并入 `solo-skills` 组（`dotf-code-explore`→`code-explore`、`dotf-code-review`→`solo-code-review` 改名）；first-party 机制保留，`agents/skills/` 为空。
-- `solo-skills` 组内全部条目默认安装（无 `optional`）：2026-12-01 去掉 `lark-cli` / `way-to-cr` / `role-review` / `ship` 的 optional 标记，并让重锁自动新增的条目直接进默认安装面。`wizard` / `to-questionnaire` / `archify` / `ui-skills-root` / `frontend-slides` / `senv-cli` / `show-me` 仍为 optional → 默认不装、sync 会 prune；可经 overlay `enabled_skills` 或 `dotf agents skill apply <id|alias>` 按需启用。`frontend-slides` 另有别名 `ppt`。
+- `solo-skills` 组内全部条目默认安装（无 `optional`）：2026-12-01 去掉 `lark-cli` / `way-to-cr` / `role-review` / `ship` 的 optional 标记，并让重锁自动新增的条目直接进默认安装面。`wizard` / `to-questionnaire` / `archify` / `frontend-slides` / `senv-cli` / `show-me` 仍为 optional → 默认不装、sync 会 prune；可经 overlay `enabled_skills` 或 `dotf agents skill apply <id|alias>` 按需启用。`frontend-slides` 另有别名 `ppt`。
 - `taste` 组整体注释 → 不自动装、不可经 overlay / `agents apply` 引用；其 lock 条目保留。`dotf skills -i taste-skill` 会把它当普通名字透传给 npx。
 
 ## 4. 核心决策

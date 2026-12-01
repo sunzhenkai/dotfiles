@@ -95,13 +95,13 @@ def test_select_all_option_lists_modules() -> None:
 @pytest.mark.slow
 def test_skills_add_interactively_selects_project_scope() -> None:
     out = _run_in_pty(
-        ["skills", "add", "ui-skills-root", "--dry-run"],
+        ["skills", "add", "senv-cli", "--dry-run"],
         "2\n",
     )
     assert "请选择 skill 安装范围" in out
     assert "项目级" in out
     assert (
-        "==> npx skills add https://github.com/ibelick/ui-skills"
-        " -s ui-skills-root" in out
+        "==> npx skills add https://github.com/solo-kingdom/senv"
+        " -s senv-cli" in out
     )
     assert " -g" not in out

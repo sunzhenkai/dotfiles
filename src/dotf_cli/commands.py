@@ -312,9 +312,9 @@ _SKILLS_HELP = """用法: dotf skills -c|--config [选项...]
 示例:
   dotf skills -c --dry-run
   dotf skills -c --yes
-  dotf skills add ui-skills-root
-  dotf skills add ui-skills-root --global
-  dotf skills add ui-skills-root --project
+  dotf skills add senv-cli
+  dotf skills add senv-cli --global
+  dotf skills add senv-cli --project
   dotf skills -i frontend-design
   dotf skills -i frontend-design --project
   dotf skills -r design-taste-frontend"""

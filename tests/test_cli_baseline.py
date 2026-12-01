@@ -137,15 +137,15 @@ def test_skills_add_resolves_catalog_skill_and_project_scope(tmp_home: Path) -> 
     result = run_dotf(
         "skills",
         "add",
-        "ui-skills-root",
+        "senv-cli",
         "--project",
         "--dry-run",
     )
 
     assert result.returncode == 0
     assert (
-        "==> npx skills add https://github.com/ibelick/ui-skills"
-        " -s ui-skills-root" in result.stdout
+        "==> npx skills add https://github.com/solo-kingdom/senv"
+        " -s senv-cli" in result.stdout
     )
 
 
@@ -162,20 +162,20 @@ def test_skills_add_global_scope_passes_global_flag(tmp_home: Path) -> None:
     result = run_dotf(
         "skills",
         "add",
-        "ui-skills-root",
+        "senv-cli",
         "--global",
         "--dry-run",
     )
 
     assert result.returncode == 0
     assert (
-        "==> npx skills add https://github.com/ibelick/ui-skills"
-        " -s ui-skills-root -g" in result.stdout
+        "==> npx skills add https://github.com/solo-kingdom/senv"
+        " -s senv-cli -g" in result.stdout
     )
 
 
 def test_skills_add_requires_explicit_scope_without_tty(tmp_home: Path) -> None:
-    result = run_dotf("skills", "add", "ui-skills-root", "--dry-run")
+    result = run_dotf("skills", "add", "senv-cli", "--dry-run")
 
     assert result.returncode == 2
     assert "请使用 --global 或 --project" in result.stderr

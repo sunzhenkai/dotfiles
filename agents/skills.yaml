@@ -142,12 +142,6 @@ groups:
       - ui-template-apply
       - ui-template-design
 
-  ui-skills:
-    type: third-party
-    source: github
-    package: https://github.com/ibelick/ui-skills
-    skills: []
-
   frontend-slides:
     type: third-party
     source: github

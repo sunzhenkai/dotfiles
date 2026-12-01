@@ -60,7 +60,7 @@ agents 示例:
   dotf agents skill apply <id|alias>
   dotf agents skill remove <id|alias>   # 写本机 overlay 并 prune
   dotf skills -c --yes
-  dotf skills add ui-skills-root
+  dotf skills add senv-cli
   dotf skills -i frontend-design
   dotf agents skill apply ppt     # frontend-slides 的别名
 
