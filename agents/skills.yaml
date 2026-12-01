@@ -69,7 +69,7 @@ groups:
       - agent-docs
       - project-patterns
       - role-review
-      - ship
+      - deliver
 
   mattpocock:
     type: third-party
