@@ -150,6 +150,47 @@ def test_unified_sanitizer_redacts_all_required_secret_shapes() -> None:
         assert "public-value" in rendered
 
 
+def test_short_sensitive_env_values_never_corrupt_persisted_payloads() -> None:
+    run_id = "run-20261201T000541Z-2345-0a1b2c3d4e5f6a7b"
+    payload = {
+        "run_id": run_id,
+        "plan_hash": "a2" * 32,
+        "started_at": "2026-12-01T00:05:41.480281Z",
+        "actions": [{"index": 2, "message": "step 2 of 2026-12-01"}],
+    }
+    env = {"ZCODE_SERVER_CREDENTIAL_FORMAT": "2", "SERVICE_TOKEN": "abc"}
+    assert sanitize_for_persistence(payload, environ=env) == payload
+    assert sanitize_for_terminal(run_id, environ=env) == run_id
+    assert REDACTED not in sanitize_for_json(payload, environ=env)["run_id"]
+
+
+def test_metadata_named_env_values_are_not_treated_as_credentials() -> None:
+    env = {
+        "ZCODE_SERVER_CREDENTIAL_FORMAT": "json",
+        "API_KEY_LENGTH": "4096",
+        "TOKEN_PATH": "/tmp/token",
+        "CLIENT_SECRET_MODE": "strict",
+    }
+    text = "format=json length=4096 path=/tmp/token mode=strict"
+    surfaces = (
+        sanitize_for_terminal(text, environ=env),
+        sanitize_for_json(text, environ=env),
+        sanitize_for_persistence(text, environ=env),
+    )
+    for rendered in surfaces:
+        assert rendered == text
+
+
+def test_long_sensitive_env_values_still_redacted_after_short_value_filter() -> None:
+    secret = "credential-value-" + "9f3d2c1b8a"
+    env = {"ZCODE_SERVER_CREDENTIAL_FORMAT": "2", "SERVICE_TOKEN": secret}
+    rendered = sanitize_for_terminal(f"run-20261201 {secret} tail", environ=env)
+    assert secret not in rendered
+    assert REDACTED in rendered
+    assert "run-20261201" in rendered
+    assert "tail" in rendered
+
+
 def test_authorization_assignment_redacts_bearer_continuation_on_every_surface() -> None:
     raw = {"reason": "request failed: authorization=Bearer audit-token-123 safe=visible"}
     surfaces = (

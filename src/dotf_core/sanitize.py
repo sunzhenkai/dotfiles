@@ -26,6 +26,26 @@ _OPTION = re.compile(
     r"(?i)(--(?:credential|authorization|cookie|password|passwd|secret|token|api-key|access-key|private-key|client-secret)(?:=|\s+))(?:\"[^\"]*\"|'[^']*'|\S+)"
 )
 _URI_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/@\s]+)@")
+# Values below this length carry no real secret entropy; substituting them
+# everywhere corrupts unrelated identifiers (run ids, timestamps, hex hashes)
+# while protecting nothing, e.g. ZCODE_SERVER_CREDENTIAL_FORMAT=2.
+_MIN_ENV_SECRET_LENGTH = 4
+# A sensitive-looking name whose trailing word is metadata about a secret
+# rather than the secret itself (ZCODE_SERVER_CREDENTIAL_FORMAT, API_KEY_LENGTH,
+# TOKEN_PATH, ...); its value must never be treated as a credential.
+_NON_SECRET_NAME_TAILS = frozenset({
+    "format", "type", "name", "path", "file", "dir", "directory", "mode",
+    "enabled", "disabled", "length", "len", "algorithm",
+    "prefix", "suffix", "pattern", "regex", "url", "uri", "ttl", "timeout",
+    "expiry", "expires", "source", "provider",
+})
+
+
+def _is_secret_environment(name: str) -> bool:
+    if not _SENSITIVE_NAME.search(name):
+        return False
+    tokens = [token for token in re.split(r"[^a-z0-9]+", name.lower()) if token]
+    return not tokens or tokens[-1] not in _NON_SECRET_NAME_TAILS
 
 
 def _sensitive_environment(environ: Mapping[str, str] | None) -> list[str]:
@@ -33,7 +53,10 @@ def _sensitive_environment(environ: Mapping[str, str] | None) -> list[str]:
     values = {
         value
         for name, value in env.items()
-        if value and _SENSITIVE_NAME.search(name) and value != REDACTED
+        if value
+        and len(value) >= _MIN_ENV_SECRET_LENGTH
+        and _is_secret_environment(name)
+        and value != REDACTED
     }
     return sorted(values, key=len, reverse=True)
 
