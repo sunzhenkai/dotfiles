@@ -72,6 +72,8 @@ groups:
       - project-patterns
       - id: role-review
         optional: true
+      - id: ship
+        optional: true
 
   mattpocock:
     type: third-party
@@ -148,31 +150,7 @@ groups:
     type: third-party
     source: github
     package: https://github.com/ibelick/ui-skills
-    skills:
-      - id: ui-skills-root
-        optional: true
-      - id: baseline-ui
-        optional: true
-      - id: component-canvas
-        optional: true
-      - id: create-canvas
-        optional: true
-      - id: create-design-md
-        optional: true
-      - id: fixing-accessibility
-        optional: true
-      - id: fixing-metadata
-        optional: true
-      - id: fixing-motion-performance
-        optional: true
-      - id: improve-ui
-        optional: true
-      - id: device-frames
-        optional: true
-      - id: photographing-software
-        optional: true
-      - id: filming-software
-        optional: true
+    skills: []
 
   frontend-slides:
     type: third-party
