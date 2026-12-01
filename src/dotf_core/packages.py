@@ -202,6 +202,7 @@ class CheckReport:
             "system_managed": 0,
             "pinned": 0,
             "error": 0,
+            "unknown": 0,
             "excluded": len(self.excluded),
             "upgradable": 0,
         }
@@ -218,6 +219,8 @@ class CheckReport:
                 counts["pinned"] += 1
             elif item.status == "error":
                 counts["error"] += 1
+            elif item.status == "unknown":
+                counts["unknown"] += 1
             if item.upgradable:
                 counts["upgradable"] += 1
         return counts
@@ -1297,6 +1300,25 @@ def _query_system_updates(system_pm: str | None) -> dict[str, str]:
     return updates
 
 
+_COMPARABLE_CHECK_KINDS = frozenset(
+    {"url_text", "github_release", "github_tag", "github_release_or_tag", "npm_registry"}
+)
+
+_UNKNOWN_CURRENT_REASON = "current version unreadable; cannot verify (manual confirmation required)"
+
+
+def _compare_probe_result(latest: str, current: str | None) -> tuple[str, bool, str | None]:
+    """按 current/latest 得出 (status, upgradable, reason)。
+
+    current 缺失或不可解析时返回 unknown：没有可信基线就不能断言 up-to-date。
+    """
+    if not current:
+        return "unknown", False, _UNKNOWN_CURRENT_REASON
+    if compare_versions(current, latest) < 0:
+        return "outdated", True, None
+    return "up-to-date", False, None
+
+
 def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> tuple[str | None, str, bool, str | None]:
     """返回 (latest, status, upgradable, reason)。"""
     kind = spec.check_kind
@@ -1311,9 +1333,8 @@ def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> t
             latest = extract_version(text) or text
             if not latest:
                 return None, "error", False, "empty version response"
-            if current and compare_versions(current, latest) < 0:
-                return latest, "outdated", True, None
-            return latest, "up-to-date", False, None
+            status, upgradable, reason = _compare_probe_result(latest, current)
+            return latest, status, upgradable, reason
         except Exception as exc:
             return None, "error", False, str(exc)
 
@@ -1324,17 +1345,15 @@ def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> t
             if spec.upgrade_kind == "self_cmd":
                 return None, "self-update", True, "release metadata unavailable; self-update available"
             return None, "error", False, f"failed to query github:{target}"
-        if current and compare_versions(current, latest) < 0:
-            return latest, "outdated", True, None
-        return latest, "up-to-date", False, None
+        status, upgradable, reason = _compare_probe_result(latest, current)
+        return latest, status, upgradable, reason
 
     if kind == "npm_registry":
         latest = _fetch_npm_latest(target, registry=NPM_PACKAGE_REGISTRIES.get(target))
         if latest is None:
             return None, "error", False, f"failed to query npm:{target}"
-        if current and compare_versions(current, latest) < 0:
-            return latest, "outdated", True, None
-        return latest, "up-to-date", False, None
+        status, upgradable, reason = _compare_probe_result(latest, current)
+        return latest, status, upgradable, reason
 
     if kind == "gcloud":
         return None, "self-update", True, "managed by gcloud components update"
@@ -1355,26 +1374,28 @@ def _check_standalone_backend(
     brew_items: list[PackageItem],
     npm_items: list[PackageItem],
     offline: bool,
-) -> tuple[list[PackageItem], bool]:
-    """返回 (standalone_items, has_system_managed)。"""
+) -> tuple[list[PackageItem], bool, set[tuple[str, str]]]:
+    """返回 (standalone_items, has_system_managed, shadowed_backend_items)。
+
+    PATH 实际命中的二进制优先于同名 brew/npm 包：只有命中对象确属 brew/npm 时才去重；
+    双装且 PATH 命中 standalone 时隐藏同名 brew/npm 条目（按 (backend, name) 返回）。
+    """
     items: list[PackageItem] = []
     has_system_managed = False
-    pending_probes: list[tuple[StandaloneToolSpec, PackageItem]] = []
+    pending_probes: list[tuple[StandaloneToolSpec, PackageItem, str | None]] = []
+    shadowed: set[tuple[str, str]] = set()
 
-    brew_item_map = {item.name.rsplit("/", 1)[-1]: item for item in brew_items}
-    npm_item_map = {item.name: item for item in npm_items}
+    def _mark_backend_module(
+        targets: list[PackageItem], names: tuple[str, ...], module: str, *, match_short: bool
+    ) -> None:
+        for item in targets:
+            candidate = item.name.rsplit("/", 1)[-1] if match_short else item.name
+            if candidate in names and item.module is None:
+                item.module = module
 
     for spec in STANDALONE_TOOLS:
-        if any(bn in brew_names_seen for bn in spec.brew_names):
-            for bn in spec.brew_names:
-                if bn in brew_item_map and brew_item_map[bn].module is None:
-                    brew_item_map[bn].module = spec.module
-            continue
-        if any(nn in npm_names_seen for nn in spec.npm_names):
-            for nn in spec.npm_names:
-                if nn in npm_item_map and npm_item_map[nn].module is None:
-                    npm_item_map[nn].module = spec.module
-            continue
+        brew_hit = any(bn in brew_names_seen for bn in spec.brew_names)
+        npm_hit = any(nn in npm_names_seen for nn in spec.npm_names)
 
         if spec.module == "vcpkg":
             vcpkg_bin = os.path.expanduser("~/.local/vcpkg/vcpkg")
@@ -1384,22 +1405,39 @@ def _check_standalone_backend(
         else:
             bin_path = resolve_tool_bin(spec.bin_name, spec.extra_dirs)
             if not bin_path:
+                _mark_backend_module(brew_items, spec.brew_names, spec.module, match_short=True)
+                _mark_backend_module(npm_items, spec.npm_names, spec.module, match_short=False)
                 continue
 
         prov_kind, prov_detail = detect_binary_provenance(
             bin_path, brew_prefix, npm_prefix, system_pm
         )
         if prov_kind == "brew":
+            # 归属 brew 的二进制始终不接管（即使 brew 清单未列出同名包）
+            _mark_backend_module(brew_items, spec.brew_names, spec.module, match_short=True)
             continue
-        if prov_kind == "npm" and prov_detail and prov_detail in npm_names_seen:
-            if prov_detail in npm_item_map and npm_item_map[prov_detail].module is None:
-                npm_item_map[prov_detail].module = spec.module
+        if npm_hit and prov_kind == "npm" and (prov_detail is None or prov_detail in npm_names_seen):
+            _mark_backend_module(npm_items, spec.npm_names, spec.module, match_short=False)
             continue
+
+        shadow_note: str | None = None
+        if brew_hit or npm_hit:
+            # 同名包另有 brew/npm 副本，但 PATH 命中的是别的对象：以实际执行对象为准
+            for brew_item in brew_items:
+                if brew_item.name.rsplit("/", 1)[-1] in spec.brew_names:
+                    shadowed.add((brew_item.backend, brew_item.name))
+            for npm_item in npm_items:
+                if npm_item.name in spec.npm_names:
+                    shadowed.add((npm_item.backend, npm_item.name))
+            shadow_note = "same-name brew/npm copy shadowed by PATH binary"
 
         current = _read_local_version(bin_path, spec.version_args)
 
         if prov_kind == "system":
             has_system_managed = True
+            reason = "managed by system package manager"
+            if shadow_note:
+                reason = f"{reason}; {shadow_note}"
             items.append(
                 PackageItem(
                     name=spec.module,
@@ -1411,7 +1449,7 @@ def _check_standalone_backend(
                     upgradable=False,
                     path=bin_path,
                     provenance=prov_detail,
-                    reason="managed by system package manager",
+                    reason=reason,
                     upgrade_hint=_build_system_hint(prov_detail),
                 )
             )
@@ -1450,18 +1488,23 @@ def _check_standalone_backend(
         if offline:
             if spec.check_kind == "self_update":
                 item.status = "self-update"
+            elif spec.check_kind in _COMPARABLE_CHECK_KINDS and not current:
+                item.status = "unknown"
+                item.reason = "offline check; current version unreadable"
+            if shadow_note:
+                item.reason = "; ".join(p for p in (item.reason, shadow_note) if p)
             items.append(item)
         else:
-            pending_probes.append((spec, item))
+            pending_probes.append((spec, item, shadow_note))
 
     if pending_probes:
-        def _run_probe(pair: tuple[StandaloneToolSpec, PackageItem]) -> PackageItem:
-            spec, item = pair
+        def _run_probe(pair: tuple[StandaloneToolSpec, PackageItem, str | None]) -> PackageItem:
+            spec, item, shadow_note = pair
             latest, status, upgradable, reason = _probe_standalone_remote(spec, item.current)
             item.latest = latest
             item.status = status
             item.upgradable = upgradable
-            item.reason = reason
+            item.reason = "; ".join(p for p in (reason, shadow_note) if p) or None
             return item
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -1524,7 +1567,7 @@ def _check_standalone_backend(
                     if pkg in sys_updates:
                         item.latest = sys_updates[pkg]
 
-    return items, has_system_managed
+    return items, has_system_managed, shadowed
 
 
 # ============================================================
@@ -1637,7 +1680,7 @@ def check_packages(
         all_items.extend(npm_items)
         all_excluded.extend(npm_excluded)
 
-    standalone_items, _ = _check_standalone_backend(
+    standalone_items, _, shadowed_backend_items = _check_standalone_backend(
         brew_prefix=brew_prefix,
         npm_prefix=npm_prefix,
         system_pm=system_pm,
@@ -1647,6 +1690,10 @@ def check_packages(
         npm_items=npm_items,
         offline=offline,
     )
+    if shadowed_backend_items:
+        all_items = [
+            item for item in all_items if (item.backend, item.name) not in shadowed_backend_items
+        ]
     all_items.extend(standalone_items)
 
     return CheckReport(

@@ -110,12 +110,13 @@ dotf agents -d --deep --json  # agents 深度诊断（脱敏 JSON）
 
 ```bash
 dotf outdated                    # 只读检查本机已装包与独立工具更新（自动排除 SDK）
-dotf outdated --all --offline    # 离线检查并列出全部条目（含 up-to-date / excluded）
+dotf outdated --all --offline    # 离线检查并列出全部条目（含 up-to-date / unknown / excluded）
 dotf upgrade --dry-run           # 预览待升级项
 dotf upgrade --yes               # 升级非 SDK 的 brew / npm / 独立工具
 ```
 
 - 按本机实际安装与归属探测，未安装的后端/工具跳过；归属 `pacman`/`dpkg`/`rpm` 或非用户可写路径的工具仅展示版本与手动升级提示，不自动 `sudo`。
+- 当前版本无法解析（如旧构建输出 `2026-04` 等非语义化版本）时标记 `unknown` 并给出 PATH 实际命中路径，不再误报 `up-to-date`；同名包由 brew/npm 与 standalone 双装时按 PATH 实际执行对象报告。
 - 严格排除 `sdk`、`golang`、`cpp-dev`、`mise`、`python*`、`node*`、`go`、`openjdk*`、`gcc*`、`llvm*`、`cmake` 等 SDK/运行时/编译器。
 
 ## 依赖
