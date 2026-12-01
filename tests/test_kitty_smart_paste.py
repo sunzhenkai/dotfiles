@@ -384,34 +384,59 @@ def test_detect_macos_jxa_and_fallbacks(tmp_path: Path) -> None:
     assert len(items) == 1 and items[0].is_temp is True and Path(items[0].path).is_file()
     Path(items[0].path).unlink()
 
-    # 2. JXA 成功返回空（纯文本）时，不触发 pngpaste
+    # 2. macOS 纯文本快检：不触发 Kitty MIME 查询、JXA 或 pngpaste
     with (
-        mock.patch.object(sp, "_detect_macos_jxa", return_value=(True, [])),
-        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[]),
+        mock.patch.object(sp, "_macos_pasteboard_types", return_value={"public.utf8-plain-text"}),
+        mock.patch.object(sp, "_probe_kitty_clipboard") as kitty_mock,
+        mock.patch.object(sp, "_detect_macos_jxa") as jxa_mock,
         mock.patch.object(sp, "_get_clipboard_image_pngpaste") as pngpaste_mock,
     ):
         assert sp.detect_clipboard_items(platform="darwin") == []
+    kitty_mock.assert_not_called()
+    jxa_mock.assert_not_called()
     pngpaste_mock.assert_not_called()
 
-    # 3. JXA 失败时，优先回退 Kitty 内置剪贴板 API
+    # 3. macOS 含图片 UTI 且 Kitty 内置 API 命中时，直接返回不触发 JXA
     fallback_item = sp.ClipboardItem(str(tmp_path / "kitty.png"), True)
     with (
-        mock.patch.object(sp, "_detect_macos_jxa", return_value=(False, [])),
-        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[fallback_item]),
-        mock.patch.object(sp, "_get_clipboard_image_pngpaste") as pngpaste_mock2,
+        mock.patch.object(sp, "_macos_pasteboard_types", return_value={"public.png"}),
+        mock.patch.object(sp, "_probe_kitty_clipboard", return_value=(True, [fallback_item])),
+        mock.patch.object(sp, "_detect_macos_jxa") as jxa_mock2,
     ):
         assert sp.detect_clipboard_items(platform="darwin") == [fallback_item]
+    jxa_mock2.assert_not_called()
+
+    # 4. macOS 含 TIFF（Kitty API 未命中）时回退 JXA；JXA 成功返回空时不触发 pngpaste
+    with (
+        mock.patch.object(sp, "_macos_pasteboard_types", return_value={"public.tiff"}),
+        mock.patch.object(sp, "_probe_kitty_clipboard", return_value=(True, [])),
+        mock.patch.object(sp, "_detect_macos_jxa", return_value=(True, [])),
+        mock.patch.object(sp, "_get_clipboard_image_pngpaste") as pngpaste_mock2,
+    ):
+        assert sp.detect_clipboard_items(platform="darwin") == []
     pngpaste_mock2.assert_not_called()
 
-    # 4. Linux（无 wl-paste/xclip）与其他系统（如 BSD）回退 Kitty 内置剪贴板 API
+    # 5. Linux：Kitty 内置 API 可用时直接权威返回（不 fork wl-paste / xclip）
     with (
-        mock.patch.object(sp, "_detect_linux_wayland", return_value=[]),
-        mock.patch.object(sp, "_detect_linux_x11", return_value=[]),
-        mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[fallback_item]),
+        mock.patch.object(sp, "_probe_kitty_clipboard", return_value=(True, [])),
+        mock.patch.object(sp, "_detect_linux_wayland") as wl_mock,
+        mock.patch.object(sp, "_detect_linux_x11") as x11_mock,
     ):
-        assert sp.detect_clipboard_items(platform="linux", env={"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}) == [
-            fallback_item
-        ]
+        assert sp.detect_clipboard_items(platform="linux", env={"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}) == []
+    wl_mock.assert_not_called()
+    x11_mock.assert_not_called()
+
+    # 6. Linux：非 Kitty 环境下 Wayland 权威返回纯文本时，不再回退 xclip
+    with (
+        mock.patch.object(sp, "_probe_kitty_clipboard", return_value=(False, [])),
+        mock.patch.object(sp, "_detect_linux_wayland", return_value=(True, [])),
+        mock.patch.object(sp, "_detect_linux_x11") as x11_mock2,
+    ):
+        assert sp.detect_clipboard_items(platform="linux", env={"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}) == []
+    x11_mock2.assert_not_called()
+
+    # 7. 其他系统（如 BSD）直接走 Kitty 内置剪贴板 API
+    with mock.patch.object(sp, "_detect_via_kitty_clipboard", return_value=[fallback_item]):
         assert sp.detect_clipboard_items(platform="freebsd14", env={}) == [fallback_item]
 
 
@@ -472,6 +497,48 @@ def test_parse_senv_export_and_load_config_fallback(tmp_path: Path) -> None:
     assert cfg.is_configured() is True
     assert cfg.bucket == "demo-bucket"
     assert cfg.presign_expires == 86400
+
+
+def test_plain_text_paste_skips_senv_and_filter_fast_path(tmp_path: Path) -> None:
+    # 1. 普通文本粘贴（即便远端窗口且未配置 smart_paste.toml）不触发 senv 查询
+    win = _FakeWindow(foreground_processes=[{"pid": 1, "cmdline": ["ssh", "dev"]}])
+    boss = _FakeBoss({40: win})
+    with (
+        mock.patch.dict(sp.os.environ, {"KITTY_SMART_PASTE_CONFIG": str(tmp_path / "missing.toml")}, clear=True),
+        mock.patch.object(sp, "_load_senv_env") as senv_mock,
+        mock.patch.object(sp, "detect_clipboard_items", return_value=[]),
+    ):
+        sp.handle_result([], "", 40, boss)
+    assert boss.pasted_clipboard == 1
+    senv_mock.assert_not_called()
+
+    # 2. filter_dropped_paste 收到普通文本时直接短路，不触发 load_config / senv
+    sp.os.environ.pop(sp.SKIP_FILTER_ENV, None)
+    with mock.patch.object(sp, "load_config") as cfg_mock:
+        assert sp.filter_dropped_paste("hello world\nline 2") == "hello world\nline 2"
+    cfg_mock.assert_not_called()
+
+    # 3. _load_senv_env 跨模块 exec 复用进程级 os.environ 缓存
+    sp._SENV_CACHE["expires"] = 0.0
+    sp._SENV_CACHE["data"] = {}
+    with (
+        mock.patch.dict(sp.os.environ, {}, clear=True),
+        mock.patch.object(sp, "find_executable", return_value="/usr/local/bin/senv"),
+        mock.patch.object(
+            sp.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=0, stdout="export KITTY_SMART_PASTE_BUCKET='cached-b'\n"),
+        ) as run_mock,
+    ):
+        first = sp._load_senv_env(ttl_seconds=60.0)
+        assert first == {"KITTY_SMART_PASTE_BUCKET": "cached-b"}
+        assert run_mock.call_count == 1
+        # 模拟 Kitty 重新 exec 清空模块全局缓存，但进程环境变量仍在
+        sp._SENV_CACHE["expires"] = 0.0
+        sp._SENV_CACHE["data"] = {}
+        second = sp._load_senv_env(ttl_seconds=60.0)
+        assert second == {"KITTY_SMART_PASTE_BUCKET": "cached-b"}
+        assert run_mock.call_count == 1
 
 
 def test_herdr_remote_window_forwards_ctrl_v_and_cleans_temp(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import datetime
 import fnmatch
 import hashlib
@@ -50,6 +51,7 @@ except ImportError:  # 允许在非 Kitty Python 环境下执行 --worker 与单
 
 ENV_PREFIX = "KITTY_SMART_PASTE_"
 SKIP_FILTER_ENV = "_KITTY_SMART_PASTE_SKIP_FILTER_UNTIL"
+SENV_CACHE_ENV = "_KITTY_SMART_PASTE_SENV_CACHE"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "kitty" / "smart_paste.toml"
 DEFAULT_LOG_PATH = Path.home() / ".cache" / "kitty-smart-paste.log"
 _SENV_CACHE: dict[str, Any] = {"expires": 0.0, "data": {}}
@@ -349,28 +351,46 @@ def _parse_senv_export(output: str) -> dict[str, str]:
 
 
 def _load_senv_env(ttl_seconds: float = 60.0) -> dict[str, str]:
-    """当 Kitty GUI 主进程未继承 shell 环境变量时，自动从本机 `senv env export` 读取配置（带短时缓存）。"""
-    now = time.monotonic()
+    """当 Kitty GUI 主进程未继承 shell 环境变量时，自动从本机 `senv env export` 读取配置（带进程级缓存）。"""
+    now = time.time()
     if now < float(_SENV_CACHE.get("expires", 0.0)):
         return dict(_SENV_CACHE.get("data", {}))
+    cached_raw = os.environ.get(SENV_CACHE_ENV, "")
+    if cached_raw:
+        try:
+            cached = json.loads(cached_raw)
+            if isinstance(cached, dict) and now < float(cached.get("expires", 0.0)):
+                cached_data = cached.get("data")
+                if isinstance(cached_data, dict):
+                    clean = {str(k): str(v) for k, v in cached_data.items()}
+                    _SENV_CACHE["expires"] = float(cached["expires"])
+                    _SENV_CACHE["data"] = clean
+                    return dict(clean)
+        except Exception:
+            pass
     senv_bin = find_executable("senv")
     if not senv_bin:
-        _SENV_CACHE["expires"] = now + ttl_seconds
+        expires = now + ttl_seconds
+        _SENV_CACHE["expires"] = expires
         _SENV_CACHE["data"] = {}
+        os.environ[SENV_CACHE_ENV] = json.dumps({"expires": expires, "data": {}})
         return {}
     try:
         res = subprocess.run([senv_bin, "env", "export"], capture_output=True, text=True, timeout=3)
         data = _parse_senv_export(res.stdout) if res.returncode == 0 else {}
     except Exception:
         data = {}
-    _SENV_CACHE["expires"] = now + ttl_seconds
+    expires = now + ttl_seconds
+    _SENV_CACHE["expires"] = expires
     _SENV_CACHE["data"] = data
+    os.environ[SENV_CACHE_ENV] = json.dumps({"expires": expires, "data": data})
     return dict(data)
 
 
 def load_config(
     env: dict[str, str] | None = None,
     config_path: Path | None = None,
+    allow_senv: bool = True,
 ) -> SmartPasteConfig:
     """加载配置：进程环境变量 > 配置文件 > senv env export > 默认值。"""
     explicit_env = env is not None
@@ -464,7 +484,7 @@ def load_config(
         )
 
     cfg = _build(environ, {})
-    if not explicit_env and cfg.enabled and not cfg.is_configured():
+    if allow_senv and not explicit_env and cfg.enabled and not cfg.is_configured():
         senv_env = _load_senv_env()
         if senv_env:
             cfg = _build(environ, senv_env)
@@ -535,7 +555,10 @@ def parse_uri_list(raw: str) -> list[str]:
 def parse_dropped_file_paths(text: str) -> list[str]:
     """解析拖拽进 Kitty 窗口的文本，仅当全部 token 均为存在的本地绝对文件路径时返回列表。"""
     stripped = text.strip()
-    if not stripped:
+    if not stripped or len(stripped) > 65536:
+        return []
+    # O(1) 快路径：普通文本不以绝对路径、引号、转义符或 file:// 开头时直接跳过
+    if stripped[0] not in "/'\"\\" and not stripped.startswith("file://"):
         return []
 
     # 1. 若每行都是 file:// URI，直接按 URI 列表解析
@@ -562,6 +585,76 @@ def parse_dropped_file_paths(text: str) -> list[str]:
             return []
         resolved.append(candidate)
     return resolved
+
+
+_MACOS_FILE_OR_IMAGE_UTIS = frozenset(
+    {
+        "public.file-url",
+        "NSFilenamesPboardType",
+        "public.png",
+        "public.tiff",
+        "public.jpeg",
+        "public.webp",
+        "com.compuserve.gif",
+        "com.apple.pict",
+        "public.image",
+    }
+)
+
+
+def _macos_pasteboard_types() -> set[str] | None:
+    """macOS 零子进程快检：通过进程内 ObjC runtime 读取 NSPasteboard.generalPasteboard.types。"""
+    try:
+        ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    except OSError:
+        return None
+    try:
+        objc_getClass = objc.objc_getClass
+        objc_getClass.argtypes = [ctypes.c_char_p]
+        objc_getClass.restype = ctypes.c_void_p
+
+        sel_registerName = objc.sel_registerName
+        sel_registerName.argtypes = [ctypes.c_char_p]
+        sel_registerName.restype = ctypes.c_void_p
+
+        msg_id = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+        msg_ulong = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+        msg_id_ulong = ctypes.CFUNCTYPE(
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong
+        )(("objc_msgSend", objc))
+        msg_cstr = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+
+        pb_cls = objc_getClass(b"NSPasteboard")
+        if not pb_cls:
+            return None
+        pb = msg_id(pb_cls, sel_registerName(b"generalPasteboard"))
+        if not pb:
+            return None
+        types_arr = msg_id(pb, sel_registerName(b"types"))
+        if not types_arr:
+            return set()
+        count = msg_ulong(types_arr, sel_registerName(b"count"))
+        sel_at = sel_registerName(b"objectAtIndex:")
+        sel_utf8 = sel_registerName(b"UTF8String")
+        result: set[str] = set()
+        for idx in range(count):
+            nsstr = msg_id_ulong(types_arr, sel_at, idx)
+            if not nsstr:
+                continue
+            raw = msg_cstr(nsstr, sel_utf8)
+            if raw:
+                result.add(raw.decode("utf-8", errors="ignore"))
+        return result
+    except Exception:
+        return None
+
+
+def _macos_types_may_have_file_or_image(types: set[str]) -> bool:
+    for uti in types:
+        if uti in _MACOS_FILE_OR_IMAGE_UTIS or uti.startswith("public.image") or uti.startswith("image/"):
+            return True
+    return False
 
 
 def _detect_macos_jxa() -> tuple[bool, list[ClipboardItem]]:
@@ -669,12 +762,12 @@ def _get_clipboard_image_pngpaste() -> str | None:
     return None
 
 
-def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
-    """备份方案：直接通过 Kitty 内置 GLFW 剪贴板 API 读取文件 URI 或图片（跨平台、零子进程）。"""
+def _probe_kitty_clipboard() -> tuple[bool, list[ClipboardItem]]:
+    """直接通过 Kitty 内置 GLFW 剪贴板 API 读取文件 URI 或图片（跨平台、零子进程）。"""
     try:
         from kitty.fast_data_types import get_clipboard_mime  # type: ignore[import-not-found]
     except Exception:
-        return []
+        return False, []
 
     ctype = 0
     try:
@@ -701,7 +794,7 @@ def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
     if uri_bytes:
         files = parse_uri_list(uri_bytes.decode("utf-8", errors="ignore"))
         if files:
-            return [ClipboardItem(path=p, is_temp=False) for p in files]
+            return True, [ClipboardItem(path=p, is_temp=False) for p in files]
 
     for mime, ext in IMAGE_MIME_EXTENSIONS:
         img_bytes = read_mime(mime)
@@ -710,29 +803,35 @@ def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
                 tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
             )
             Path(tmp_path).write_bytes(img_bytes)
-            return [ClipboardItem(path=tmp_path, is_temp=True)]
-    return []
+            return True, [ClipboardItem(path=tmp_path, is_temp=True)]
+    return True, []
 
 
-def _detect_linux_wayland() -> list[ClipboardItem]:
+def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
+    """兼容封装：通过 Kitty 内置 GLFW 剪贴板 API 读取文件 URI 或图片。"""
+    _, items = _probe_kitty_clipboard()
+    return items
+
+
+def _detect_linux_wayland() -> tuple[bool, list[ClipboardItem]]:
     wl_paste = find_executable("wl-paste")
     if not wl_paste:
-        return []
-    res = subprocess.run([wl_paste, "--list-types"], capture_output=True, text=True, timeout=3)
+        return False, []
+    res = subprocess.run([wl_paste, "--list-types"], capture_output=True, text=True, timeout=1.5)
     if res.returncode != 0:
-        return []
+        return False, []
     types = {line.strip() for line in res.stdout.splitlines() if line.strip()}
     if "text/uri-list" in types:
         uri_res = subprocess.run(
             [wl_paste, "--no-newline", "-t", "text/uri-list"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=2,
         )
         if uri_res.returncode == 0:
             files = parse_uri_list(uri_res.stdout)
             if files:
-                return [ClipboardItem(path=p, is_temp=False) for p in files]
+                return True, [ClipboardItem(path=p, is_temp=False) for p in files]
     for mime, ext in IMAGE_MIME_EXTENSIONS:
         if mime in types:
             img_res = subprocess.run([wl_paste, "-t", mime], capture_output=True, timeout=5)
@@ -741,34 +840,34 @@ def _detect_linux_wayland() -> list[ClipboardItem]:
                     tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
                 )
                 Path(tmp_path).write_bytes(img_res.stdout)
-                return [ClipboardItem(path=tmp_path, is_temp=True)]
-    return []
+                return True, [ClipboardItem(path=tmp_path, is_temp=True)]
+    return True, []
 
 
-def _detect_linux_x11() -> list[ClipboardItem]:
+def _detect_linux_x11() -> tuple[bool, list[ClipboardItem]]:
     xclip = find_executable("xclip")
     if not xclip:
-        return []
+        return False, []
     res = subprocess.run(
         [xclip, "-selection", "clipboard", "-t", "TARGETS", "-o"],
         capture_output=True,
         text=True,
-        timeout=3,
+        timeout=1.5,
     )
     if res.returncode != 0:
-        return []
+        return False, []
     types = {line.strip() for line in res.stdout.splitlines() if line.strip()}
     if "text/uri-list" in types:
         uri_res = subprocess.run(
             [xclip, "-selection", "clipboard", "-t", "text/uri-list", "-o"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=2,
         )
         if uri_res.returncode == 0:
             files = parse_uri_list(uri_res.stdout)
             if files:
-                return [ClipboardItem(path=p, is_temp=False) for p in files]
+                return True, [ClipboardItem(path=p, is_temp=False) for p in files]
     for mime, ext in IMAGE_MIME_EXTENSIONS:
         if mime in types:
             img_res = subprocess.run(
@@ -781,8 +880,8 @@ def _detect_linux_x11() -> list[ClipboardItem]:
                     tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
                 )
                 Path(tmp_path).write_bytes(img_res.stdout)
-                return [ClipboardItem(path=tmp_path, is_temp=True)]
-    return []
+                return True, [ClipboardItem(path=tmp_path, is_temp=True)]
+    return True, []
 
 
 def detect_clipboard_items(
@@ -794,27 +893,38 @@ def detect_clipboard_items(
     environ = env if env is not None else dict(os.environ)
     try:
         if plat == "darwin":
+            # 1. 零子进程快检：普通文本时直接返回，不冷启动 osascript
+            pb_types = _macos_pasteboard_types()
+            if pb_types is not None and not _macos_types_may_have_file_or_image(pb_types):
+                return []
+            # 2. 优先走零子进程的 Kitty 内置剪贴板 API（命中 PNG/file-URI 立刻返回）
+            _kitty_ok, kitty_items = _probe_kitty_clipboard()
+            if kitty_items:
+                return kitty_items
+            # 3. 仅在确认含文件/图片 UTI（如 TIFF 或旧版 Kitty 未映射 file-URL）或快检不可用时调 JXA
             jxa_ok, items = _detect_macos_jxa()
             if items:
                 return items
-            kitty_items = _detect_via_kitty_clipboard()
-            if kitty_items:
-                return kitty_items
-            if not jxa_ok:
-                img = _get_clipboard_image_pngpaste()
-                if img:
-                    return [ClipboardItem(path=img, is_temp=True)]
+            if jxa_ok:
+                return []
+            img = _get_clipboard_image_pngpaste()
+            if img:
+                return [ClipboardItem(path=img, is_temp=True)]
             return []
         if plat.startswith("linux"):
+            # 1. Kitty 进程内优先走零子进程的内置剪贴板 API，权威返回不再 fork wl-paste/xclip
+            kitty_ok, kitty_items = _probe_kitty_clipboard()
+            if kitty_ok:
+                return kitty_items
+            # 2. 非 Kitty 运行时按 Wayland -> X11 顺序探测，任一主通道成功即终止
             if environ.get("WAYLAND_DISPLAY"):
-                items = _detect_linux_wayland()
-                if items:
+                wl_ok, items = _detect_linux_wayland()
+                if wl_ok:
                     return items
             if environ.get("DISPLAY"):
-                items = _detect_linux_x11()
-                if items:
-                    return items
-            return _detect_via_kitty_clipboard()
+                _x11_ok, items = _detect_linux_x11()
+                return items
+            return []
         # 其他系统（如 BSD 等）直接尝试 Kitty 内置剪贴板 API
         return _detect_via_kitty_clipboard()
     except Exception as exc:
@@ -1089,7 +1199,7 @@ def _cleanup_items(items: list[ClipboardItem]) -> None:
                 pass
 
 
-def mark_skip_paste_filter(duration_seconds: float = 0.5) -> None:
+def mark_skip_paste_filter(duration_seconds: float = 2.0) -> None:
     """在 Kitty 主进程中短时标记跳过 paste-actions.py 的拖拽拦截，避免普通文本路径被误上传。"""
     os.environ[SKIP_FILTER_ENV] = str(time.monotonic() + duration_seconds)
 
@@ -1124,8 +1234,13 @@ def filter_dropped_paste(text: str) -> str:
     if should_skip_paste_filter():
         return text
 
-    cfg = load_config()
-    if not cfg.upload_on_drop or not cfg.is_configured():
+    # 先判断是否为存在的本地绝对路径，普通文本零配置读取、不触发 senv
+    paths = parse_dropped_file_paths(text)
+    if not paths:
+        return text
+
+    cfg = load_config(allow_senv=False)
+    if not cfg.enabled or not cfg.upload_on_drop:
         return text
 
     if cfg.local_paste_path:
@@ -1133,9 +1248,10 @@ def filter_dropped_paste(text: str) -> str:
         if active_win is not None and not _is_remote_session_window(active_win):
             return text
 
-    paths = parse_dropped_file_paths(text)
-    if not paths:
-        return text
+    if not cfg.is_configured():
+        cfg = load_config(allow_senv=True)
+        if not cfg.enabled or not cfg.upload_on_drop or not cfg.is_configured():
+            return text
 
     for path in paths:
         reason = validate_upload_item(cfg, path)
@@ -1375,16 +1491,8 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
         _fallback_paste_from_clipboard(boss, w)
         return
 
-    cfg = load_config()
+    cfg = load_config(allow_senv=False)
     if not cfg.enabled:
-        _fallback_paste_from_clipboard(boss, w)
-        return
-
-    herdr_remote = cfg.prefer_herdr and _is_herdr_remote_window(w)
-    is_local_window = cfg.local_paste_path and not _is_remote_session_window(w)
-
-    # 仅远端非 herdr 窗口需要 OSS/S3 配置；未配置时静默回退原生粘贴
-    if not herdr_remote and not is_local_window and not cfg.is_configured():
         _fallback_paste_from_clipboard(boss, w)
         return
 
@@ -1392,6 +1500,9 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
     if not items:
         _fallback_paste_from_clipboard(boss, w)
         return
+
+    herdr_remote = cfg.prefer_herdr and _is_herdr_remote_window(w)
+    is_local_window = cfg.local_paste_path and not _is_remote_session_window(w)
 
     # 1. 前台为 herdr --remote：转发 Ctrl+V 走 herdr 内置远端通道
     if herdr_remote:
@@ -1405,6 +1516,14 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Any
             _prune_old_temp_images()
         _paste_text_to_window(w, _format_local_paths([item.path for item in items]))
         return
+
+    # 3. 远端非 herdr 窗口：按需从 senv 补齐上传配置；未配置时静默回退原生粘贴
+    if not cfg.is_configured():
+        cfg = load_config(allow_senv=True)
+        if not cfg.enabled or not cfg.is_configured():
+            _cleanup_items(items)
+            _fallback_paste_from_clipboard(boss, w)
+            return
 
     # 启动上传前先过黑名单与体积上限校验，任一不合规直接回退原生粘贴
     for item in items:
