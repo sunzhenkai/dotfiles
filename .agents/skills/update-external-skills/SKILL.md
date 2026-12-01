@@ -15,22 +15,23 @@ description: "更新编目里第三方（外部）skill 的上游：make skills-
 
 ### 1. 重锁（仓库优先）
 
-三步在同一个 Bash 调用里顺序执行，省去两轮工具往返；后两步只读本地产物。`pipefail` 保证重锁失败不会被 `tee` 掩盖：
+网络重锁与本地校验拆成两段，避免权限/沙盒重试或局部失败时重跑上游：
 
 ```bash
-set -o pipefail
-LOG=$(mktemp /tmp/skills-lock-update-XXXX.log) &&
-  printf 'log=%s\n' "$LOG" &&
-  make skills-lock-update 2>&1 | tee "$LOG" >/dev/null &&
-  tail -80 "$LOG" &&
-  python3 src/agents/lock_verify.py changed &&
-  make registry validate &&
+# 1a. 唯一网络步骤：并行探测 HEAD，按需稀疏拉取并预热本地缓存
+make skills-lock-update
+```
+
+```bash
+# 1b. 纯本地：判断内容变化 + 编目自洽 + 默认集回归
+python3 src/agents/lock_verify.py changed &&
+  make validate &&
   python3 -m pytest -q tests/test_agents_skill_defaults.py tests/test_desired_set.py
 ```
 
-**审计全文落盘，终端只显示末尾摘要**：日志路径以 `log=` 打印，要挑读就 `grep "$LOG"`；不要用 `make ... | tail` 代替落盘（坑 16）。
+**审计全文自动落盘，终端只显示摘要**：`lock_update.py` 默认把完整审计输出写入 `/tmp/skills-lock-update-YYYYMMDD-HHMMSS.log`（或 `AUDIT_LOG=...` 指定路径），并在末尾打印 `audit_log=<path>`；需要终端实时全量输出可加 `VERBOSE=1`。
 
-- 对每个 source：fetch HEAD → 逐 skill 跑审计脚本（`src/agents/lock_update.py` 的 `resolve_audit_script` 回退链：仓内 first-party 副本 → source checkout 自带的 `skills/skills-store/scripts/audit-skill.sh` → 本机受管副本 `~/.agents/skills/skills-store/scripts/audit-skill.sh`）→ 审计通过才写 lock；audit date 与 evidence 链接同步刷新。
+- 对每个 source：并行 `ls-remote` 探测 HEAD → 有推进的 source 用 `--filter=blob:none` 稀疏拉取并预热 `~/.local/state/dotf/third-party-checkouts/` 缓存 → `content_hash` 未变且审计工具一致的条目直接复用既有 `audit` 记录并跳过重复审计（强制重审用 `FORCE_AUDIT=1`）；内容有变或新增条目跑审计脚本（`resolve_audit_script` 回退链：仓内 first-party 副本 → source checkout 自带的 `skills/skills-store/scripts/audit-skill.sh` → 本机受管副本 `~/.agents/skills/skills-store/scripts/audit-skill.sh`）→ 审计通过才写 lock。
 - 条目集自动跟随上游（2026-11-17 起）：每个 source 的 checkout 会按**锁内条目父目录**扫描 `SKILL.md`，上游新出现的子目录补成新条目并跑同一套审计，消失的子目录从锁里删掉，两处变动同时写回 `agents/skills.lock.yaml` 与 `agents/skills.yaml`（新增条目直接进默认安装面；删除连带移出编目）。终端分别打 `    drop <id>  (<subdir> missing at <rev>)`、`  + <id>	new locked entry`、`  - <id>	removed from lock`——**这些不是需要你手工补的提示，是已完成的动作记录**；扫不到的父目录（如 mattpocock 的 `skills/in-progress/`）不会自动收，属设计边界（坑 17）。
 - 完成标准：输出末尾 `wrote agents/skills.lock.yaml sources=N blocked=M`。N 只数有推进的 source（已最新的显示 `current`，不计入）；**M>0 是合法结局，不是失败**，走下面的 blocked 分支。
 - 默认警告也接受写入（fail-open）；要 fail closed 用 `FAIL_ON_WARN=1 make skills-lock-update`。
@@ -64,7 +65,7 @@ changed_content=N changed_revision_only=M added=A removed=R
 
 revision / evidence / audit date 必然刷新，**content_hash 才是内容变化的信号**。`N=0` 就是纯重钉（上游只动了锁外文件，如 README、in-progress/），连下一步的下发都可以省。`added` / `removed` 非零说明条目集变了——上游增删或改名 skill，第 1 步已把锁与编目一起改好，这里只需**读一遍新增的是不是你要的**：新增条目默认进默认安装面（不想要就注释掉，见坑 17），改名会显示成 `added` + `removed` 一对（见坑 12）。
 
-**输出一次读全**：逐条列表在计数行之前，锁内条目数十个时 `tail -40` 就会吃掉开头的「内容真变」项，逼人重跑一遍。要挑读就 `grep 'content+revision'`，别 `tail`。
+**默认只展开真变化与增删**：`changed` 默认隐藏 `revision only` 明细（只报计数），避免数十行纯重钉把开头的 `content+revision` 或 `+` / `-` 挤出视野；需要看完整 `revision only` 列表可加 `--verbose`。
 
 **本步不做上游验证**：`tree_hash == content_hash` 的断言与逐 layout 落地核对长在同一个 `verify` 调用里，而 layout 核对要求本机已下发，因此它属于下一步（下发之后）。在没有子集入口的前提下提前跑，等于白取一遍上游（坑 4）。
 
@@ -85,12 +86,12 @@ revision / evidence / audit date 必然刷新，**content_hash 才是内容变�
 做完三步就停，向用户输出一份可直接执行的下一步清单，说明各自后果，由用户决定跑不跑。清单模板：
 
 ```bash
-# 1. 下发本机（重取全部锁内条目并重写，实测分钟级；见坑 4）
+# 1. 下发本机（按条目增量重写 + 复用已预热缓存，实测秒级；见坑 4）
 bin/dotf agents -c --yes
-# 2. 下发之后才有意义的核对：上游哈希 + 三个 layout 的已装副本
-make skills-verify            # 只验内容真变/新增的条目
-# 3. 提交（仓库惯例：agents: ... 风格；registry validate 已过）
-git add agents/skills.lock.yaml && git commit
+# 2. 下发之后才有意义的核对：上游哈希 + 三个 layout 的已装副本与已移除条目清理情况
+make skills-verify            # 只验内容真变/新增/移除的条目
+# 3. 提交（仓库惯例：agents: ... 风格；validate 已过；若编目有增删记得一并暂存 agents/skills.yaml）
+git add agents/skills.lock.yaml agents/skills.yaml && git commit
 ```
 
 用户已经在本轮明确要求「下发/提交/推送」时，才在本流程内执行对应那一条，且只执行被点名的那条。
@@ -154,7 +155,7 @@ make skills-verify IDS=a,b VERBOSE=1     # 指定条目 + 打印干净项
 13. **first-party 迁出后，`~/.agents/skills/` 里的旧副本会挡住锁定部署**：迁出只搬仓库里的源，`defaults` 段要在共享 layout 装同名 skill 时才发现目标已有副本且身份不匹配，于是 `skills` 段报 stale owned、`defaults` 段报 without ownership，整个 sync 失败而 `~/.claude` / `~/.kiro` 已装好。先比对再处置：runtime bundle 由 `agents/runtime.yaml` 的 `excluded` ∪ 点开头文件决定，副本里多出的 `patches/`、`evolutions/` 等在上游 revision 里通常都有——`make skills-verify IDS=<id>` 的 `unowned` 行就是这些差异。备份改名到 skills 树之外（`~/.agents/stale-backups/`）后重跑 sync；留在 skills 树里即使是点开头也会被 agent 运行时扫出来当 skill。
 14. **`lock_verify.py` 的取上游必须走模块级 `_acquire`**：`src/agents` 是无 `__init__.py` 的命名空间包，`agents.third_party` 与 `third_party` 是两个模块对象，异常类不同身份，`except ThirdPartyLockError` 会静默漏过。新代码跟同目录邻居一样用扁平 import（`src` 与 `src/agents` 双插 sys.path，只为 `ensure_pyyaml`），别写 `from agents.x import`。
 15. **把下发/提交/推送当流程内步骤是自找的返工**：它们改的是本机安装产物与 git 历史，与「一份审计过的锁」这个交付物无关，却占了最贵的时间窗口和最不可逆的动作面。一轮真实执行里，未经要求的提交因把在制品和锁变更混进同一个 commit，又追加了一次 reset 重写历史的返工。判据：动作的授权来源必须是用户本轮的点名，不能是 skill 正文里「收尾遵循仓库惯例」这类含糊措辞。
-16. **截断步骤输出 = 证据永久丢失，代价是再取一次上游**：第 1 步的审计输出只活在 stdout 里——`_audit_skill` 只 `print(output)`，source 的 checkout 又是 `tempfile.TemporaryDirectory`、该 source 处理完即删，而 `AuditBlocked` 的异常消息原本只带 `exit <rc>`、不带命中内容。于是把 `make skills-lock-update` 直接接 `tail -60` 之后，想回答「到底为什么被阻断」就只剩一条路：重新 clone 上游 + 重跑全树审计——多一次网络往返、多一次大文件扫描，还在 `/tmp` 留下坑 6 那类易被后续轮次误认的 checkout，事后得手工清掉。已修：阻断原因经 `blocking_findings` / `report_blocked` 汇总后打在 `wrote` 行**之上**，tail 窗口内即可定性。仍要认两点：报告有上限（每 skill 8 条 `[BLOCK]`、最多列 5 个 skill），完整上下文只存在于整体留存的 stdout；以及**已经截断过就认赔，别拿重取上游来补**——先落盘、再挑读，是唯一正确顺序。同一模式在第 2 步的廉价版本是 `tail -40` 吃掉「内容真变」列表首行、被迫重跑。
+16. **截断步骤输出 = 证据永久丢失，代价是再取一次上游**：第 1 步的完整审计输出原本只活在 stdout 里，直接接 `tail` 后一旦被阻断就只能重取上游。已修：1）阻断原因经 `blocking_findings` / `report_blocked` 汇总后打在 `wrote` 行**之上**；2）`lock_update.py` 默认将完整审计输出写入 `audit_log=<path>`（默认 `/tmp/skills-lock-update-*.log`）且终端默认只打摘要；3）`lock_verify.py changed` 默认折叠 `revision only` 列表。需补上下文直接 `grep` `audit_log` 文件，不要重跑第 1 步。
 17. **自动新增的条目直接进默认安装面**：`catalog_edit.add_member` 写的是 `- <id>`，重锁发现的新 skill 会被 `dotf agents -c` 装到各 agent home（2026-12-01 起；此前一律 `optional: true` 即默认不装）。要让它不装就注释掉编目里那一行（注释即不在编目内，也不可经 overlay / apply 引用）；`make skills-verify` 里没有副本才是异常信号。发现范围同样有意收窄在锁内条目的父目录：全仓递归会收进 `skills/in-progress/`、`archive/` 这类草稿目录（实测 mattpocock 多 39 个、solo-skills 多 22 个），所以发现范围要改就改 `discover_skills`，别在正文里绕。
 18. **新增条目也必须过审计，但审计失败不会有 `blocked` 之外的显式清单**：新子目录走的是同一个审计脚本，`AuditBlocked` 时打印 `    skip new <id>  (<reason>)` 并计入 `blocked=N`，锁和编目都不写；此时旧条目的推进照常进行。所以 `blocked>0` 里可能同时混着「旧条目被挡」和「新条目被挡」，看 `[BLOCK]` 报告里的 skill id 区分，别一律当成上游变坏。
 19. **修完 solo-skills 的审计规则，别的 source 不会立刻受影响**：`resolve_audit_script` 回退链第三档是本机受管副本 `~/.agents/skills/skills-store/scripts/audit-skill.sh`，只有 `dotf agents` 下发才会刷新它。除 solo-skills 自身（checkout 自带 skills-store，走第二档）外，其余 source 的条目在锁里记的正是这个路径（`tool: ~/.agents/skills/skills-store/scripts/audit-skill.sh`）。所以「改规则 → 推送 → 重锁」会让被误报的 skill 原样再被挡一轮，正确顺序是「改规则 → 推送 → `bin/dotf agents -c --yes` → 重锁」；白跑一轮重锁的钱不算大，误判成规则没生效而回头再改规则才贵。

@@ -598,3 +598,171 @@ def test_update_lock_reports_block_reasons_at_end_of_run(
         "const token = preparedCacheDirectories.get(path.resolve(cacheDirectory));"
         in out[report:wrote]
     )
+
+
+def test_update_lock_skips_audit_for_unchanged_content_and_preserves_audit_meta(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    upstream = tmp_path / "upstream"
+    _init_repo(upstream)
+    (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    _write_skill(upstream, "skills/demo", "---\nname: demo\ndescription: same\n---\nsame\n")
+    old = _commit(upstream, "old")
+    (upstream / "README.md").write_text("docs changed\n", encoding="utf-8")
+    new = _commit(upstream, "docs")
+
+    _git(upstream, "checkout", "--quiet", old)
+    item = _locked("demo", upstream, "skills/demo", old)
+    _git(upstream, "checkout", "--quiet", "main")
+
+    dotfiles = tmp_path / "dotfiles"
+    _write_repo(dotfiles, _lock_body([item]))
+    audits: list[Path] = []
+
+    result = lock_update.update_lock(
+        dotfiles,
+        aliases={SOURCE: str(upstream)},
+        audit=lambda path: (audits.append(path) or (0, "audit ran")),
+        today="2026-12-01",
+    )
+    assert result.wrote is True
+    assert audits == []
+    loaded = third_party.load_lock(dotfiles / "agents" / "skills.lock.yaml").skills[0]
+    assert loaded.revision == new
+    assert loaded.audit.date == item.audit.date
+    assert loaded.audit.evidence == item.audit.evidence
+    assert "unchanged content (audit skipped): 1 skill(s)" in capsys.readouterr().out
+
+    (upstream / "README.md").write_text("docs changed again\n", encoding="utf-8")
+    newest = _commit(upstream, "docs2")
+    forced = lock_update.update_lock(
+        dotfiles,
+        aliases={SOURCE: str(upstream)},
+        audit=lambda path: (audits.append(path) or (0, "audit ran")),
+        today="2026-12-02",
+        force_audit=True,
+    )
+    assert forced.wrote is True
+    assert len(audits) == 1
+    reloaded = third_party.load_lock(dotfiles / "agents" / "skills.lock.yaml").skills[0]
+    assert reloaded.revision == newest
+    assert reloaded.audit.date == "2026-12-02"
+    assert reloaded.audit.evidence == f"{SOURCE}/commit/{newest}"
+
+
+def test_update_lock_handles_full_source_rename_without_kept_entries(
+    tmp_path: Path,
+) -> None:
+    upstream = tmp_path / "upstream"
+    _init_repo(upstream)
+    (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    _write_skill(upstream, "skills/old", "---\nname: old\ndescription: a\n---\na\n")
+    old_rev = _commit(upstream, "old")
+    (upstream / "skills" / "old" / "SKILL.md").unlink()
+    (upstream / "skills" / "old").rmdir()
+    _write_skill(upstream, "skills/new", "---\nname: new\ndescription: b\n---\nb\n")
+    new_rev = _commit(upstream, "rename")
+
+    _git(upstream, "checkout", "--quiet", old_rev)
+    item = _locked("old", upstream, "skills/old", old_rev)
+    _git(upstream, "checkout", "--quiet", "main")
+
+    dotfiles = tmp_path / "dotfiles"
+    _write_repo(dotfiles, _lock_body([item]))
+    (dotfiles / "agents" / "skills.yaml").write_text(
+        "version: 3\nlock: skills.lock.yaml\ngroups:\n"
+        "  demo:\n    type: third-party\n    source: github\n"
+        f"    package: {SOURCE}\n    skills:\n      - old\n",
+        encoding="utf-8",
+    )
+
+    result = lock_update.update_lock(
+        dotfiles,
+        aliases={SOURCE: str(upstream)},
+        audit=lambda path: (0, ""),
+        today="2026-12-01",
+    )
+    assert result.wrote is True
+    loaded = third_party.load_lock(dotfiles / "agents" / "skills.lock.yaml").skills
+    assert [entry.id for entry in loaded] == ["new"]
+    assert loaded[0].revision == new_rev
+    catalog = (dotfiles / "agents" / "skills.yaml").read_text(encoding="utf-8")
+    assert "old" not in catalog
+    assert "      - new\n" in catalog
+
+
+def test_update_lock_writes_full_audit_to_log_file_and_keeps_stdout_concise(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    upstream = tmp_path / "upstream"
+    _init_repo(upstream)
+    (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    _write_skill(upstream, "skills/demo", "---\nname: demo\ndescription: old\n---\nold\n")
+    old = _commit(upstream, "old")
+    _write_skill(upstream, "skills/demo", "---\nname: demo\ndescription: new\n---\nnew\n")
+    _commit(upstream, "new")
+
+    _git(upstream, "checkout", "--quiet", old)
+    item = _locked("demo", upstream, "skills/demo", old)
+    _git(upstream, "checkout", "--quiet", "main")
+
+    dotfiles = tmp_path / "dotfiles"
+    _write_repo(dotfiles, _lock_body([item]))
+    log_file = tmp_path / "logs" / "audit.log"
+
+    result = lock_update.update_lock(
+        dotfiles,
+        aliases={SOURCE: str(upstream)},
+        audit=lambda path: (0, "VERBOSE_AUDIT_DETAIL_LINE"),
+        today="2026-12-01",
+        log_file=log_file,
+    )
+    assert result.wrote is True
+    out = capsys.readouterr().out
+    assert "VERBOSE_AUDIT_DETAIL_LINE" not in out
+    assert f"audit_log={log_file}" in out
+    assert "VERBOSE_AUDIT_DETAIL_LINE" in log_file.read_text(encoding="utf-8")
+
+
+def test_update_lock_uses_sparse_checkout_and_warms_third_party_cache(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    upstream = tmp_path / "upstream"
+    _init_repo(upstream)
+    (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    _write_skill(upstream, "skills/demo", "---\nname: demo\ndescription: old\n---\nold\n")
+    unrelated = upstream / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "big.txt").write_text("bulk\n", encoding="utf-8")
+    old = _commit(upstream, "old")
+    _write_skill(upstream, "skills/demo", "---\nname: demo\ndescription: new\n---\nnew\n")
+    new = _commit(upstream, "new")
+
+    _git(upstream, "checkout", "--quiet", old)
+    item = _locked("demo", upstream, "skills/demo", old)
+    _git(upstream, "checkout", "--quiet", "main")
+
+    dotfiles = tmp_path / "dotfiles"
+    _write_repo(dotfiles, _lock_body([item]))
+    workdir = tmp_path / "work"
+    cache = tmp_path / "cache"
+
+    result = lock_update.update_lock(
+        dotfiles,
+        aliases={SOURCE: str(upstream)},
+        audit=lambda path: (0, ""),
+        today="2026-12-01",
+        workdir=workdir,
+        cache=cache,
+    )
+    assert result.wrote is True
+    checkout = next(workdir.iterdir())
+    assert not (checkout / "unrelated").exists()
+
+    shutil.rmtree(upstream)
+    loaded = third_party.load_lock(dotfiles / "agents" / "skills.lock.yaml")
+    resolved = third_party.resolve_locked_skills(loaded, cache=cache)
+    assert loaded.skills[0].revision == new
+    assert (resolved["demo"] / "SKILL.md").is_file()

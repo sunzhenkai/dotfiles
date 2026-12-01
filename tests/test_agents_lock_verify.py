@@ -270,3 +270,70 @@ def test_changed_mode_runs_against_a_git_repo(env, tmp_path: Path) -> None:
     code, output = _run_main("changed", "--root", str(repo))
     assert code == 0, output
     assert "changed_content=0 changed_revision_only=0 added=0 removed=0" in output
+
+
+def test_print_changes_hides_revision_only_unless_verbose(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = lock_verify.ChangeReport(
+        content=("alpha",),
+        revision_only=("beta",),
+        added=("gamma",),
+        removed=("delta",),
+    )
+    lock_verify.print_changes(report)
+    concise = capsys.readouterr().out
+    assert "~ alpha\tcontent+revision" in concise
+    assert "+ gamma\tnew locked entry" in concise
+    assert "- delta\tdropped locked entry" in concise
+    assert "beta\trevision only" not in concise
+    assert "changed_content=1 changed_revision_only=1 added=1 removed=1" in concise
+
+    lock_verify.print_changes(report, verbose=True)
+    full = capsys.readouterr().out
+    assert "  beta\trevision only" in full
+
+
+def test_verify_flags_removed_skill_still_present_in_layout(
+    tmp_path: Path, tmp_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = _upstream(tmp_path)
+    revision = _git(checkout, "rev-parse", "HEAD")
+    item = _locked(checkout, revision, "old-skill")
+    repo = _make_repo(tmp_path, [item])
+    _git_init(repo)
+    _commit(repo, "base")
+
+    stub = _stub_acquire(checkout, revision)
+    monkeypatch.setattr(lock_verify, "acquire_all", stub)
+    monkeypatch.setattr(defaults, "acquire_all", stub)
+    destinations = tuple(tmp_home / name / "skills" for name in (".agents", ".claude"))
+    # Install old-skill into layouts while it is still in the lock & catalog.
+    (repo / "agents" / "skills.yaml").write_text(
+        "version: 3\nlock: skills.lock.yaml\ngroups:\n"
+        "  demo:\n    type: third-party\n    source: github\n"
+        f"    package: {SOURCE}\n    skills:\n      - old-skill\n",
+        encoding="utf-8",
+    )
+    assert defaults.install_defaults(repo, dest_roots=destinations) == 0
+
+    # Now drop old-skill from lock and catalog in working tree.
+    (repo / "agents" / "skills.lock.yaml").write_text(
+        lock_update.dump_lock([]).rstrip("\n") + " []\n", encoding="utf-8"
+    )
+    (repo / "agents" / "skills.yaml").write_text(
+        "version: 3\nlock: skills.lock.yaml\ngroups:\n"
+        "  demo:\n    type: third-party\n    source: github\n"
+        f"    package: {SOURCE}\n    skills: []\n",
+        encoding="utf-8",
+    )
+
+    code, output = _run_main("verify", "--root", str(repo))
+    assert code == 1
+    assert "removed from lock but directory still present" in output
+
+    for dest in destinations:
+        shutil.rmtree(dest / "old-skill")
+    code, output = _run_main("verify", "--root", str(repo))
+    assert code == 0, output
+    assert "failures=0" in output

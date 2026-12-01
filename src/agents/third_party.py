@@ -406,6 +406,36 @@ def _obtain_checkout(
     return entry
 
 
+def warm_checkout_cache(
+    source: str,
+    revision: str,
+    checkout: Path,
+    *,
+    cache: Path | None = None,
+) -> Path | None:
+    """Best-effort populate the third-party checkout cache from an existing checkout."""
+    try:
+        root = _cache_root(cache)
+        if root.is_symlink():
+            return None
+        entry = _cache_entry(root, source, revision)
+        if entry.is_symlink():
+            return None
+        if entry.is_dir():
+            return entry
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix=".warm-", dir=root))
+        try:
+            staged = temporary / "checkout"
+            shutil.copytree(checkout, staged, symlinks=True)
+            os.replace(staged, entry)
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
+        return entry
+    except OSError:
+        return None
+
+
 def resolve_locked_skills(
     lock: ThirdPartyLock,
     *,

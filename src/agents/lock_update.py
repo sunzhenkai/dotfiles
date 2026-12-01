@@ -15,9 +15,11 @@ import tempfile
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 _SRC = Path(__file__).resolve().parent.parent
 if str(_SRC) not in sys.path:
@@ -43,6 +45,7 @@ from third_party import (  # noqa: E402
     load_lock,
     tree_hash,
     verify_checkout,
+    warm_checkout_cache,
 )
 
 from ensure_pyyaml import ensure_yaml  # noqa: E402
@@ -180,12 +183,65 @@ def resolve_tip(origin: str, *, cwd: Path, run: Run) -> str:
     raise LockUpdateError(f"{origin}: git ls-remote did not report HEAD")
 
 
-def materialize(origin: str, destination: Path, revision: str, *, run: Run) -> None:
+def _sparse_pattern(path: str) -> str:
+    escaped = "".join("\\" + char if char in "*?[]!\\#" else char for char in path)
+    return f"/{escaped}"
+
+
+def _update_sparse_patterns(items: Sequence[LockedSkill]) -> list[str] | None:
+    parents = {PurePosixPath(item.subdirectory).parent for item in items}
+    if not parents or PurePosixPath(".") in parents:
+        return None
+    wanted = {_sparse_pattern(item.license.file) for item in items}
+    wanted.update(_sparse_pattern(parent.as_posix() + "/") for parent in parents)
+    wanted.add(_sparse_pattern(CHECKOUT_AUDIT_REL.parent.parent.as_posix() + "/"))
+    return sorted(wanted)
+
+
+def _resolve_all_tips(
+    grouped: Mapping[str, Sequence[LockedSkill]],
+    *,
+    aliases: Mapping[str, str] | None,
+    cwd: Path,
+    run: Run,
+) -> dict[str, str]:
+    sources = list(grouped)
+    if len(sources) <= 1:
+        return {
+            source: resolve_tip(origin_url(source, aliases), cwd=cwd, run=run)
+            for source in sources
+        }
+    with ThreadPoolExecutor(max_workers=min(8, len(sources))) as pool:
+        futures = {
+            source: pool.submit(resolve_tip, origin_url(source, aliases), cwd=cwd, run=run)
+            for source in sources
+        }
+        return {source: futures[source].result() for source in sources}
+
+
+def materialize(
+    origin: str,
+    destination: Path,
+    revision: str,
+    *,
+    run: Run,
+    sparse_patterns: Sequence[str] | None = None,
+) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     _git(["git", "init", "--quiet"], cwd=destination, run=run)
     _git(["git", "remote", "add", "origin", origin], cwd=destination, run=run)
+    fetch_cmd = ["git", "fetch", "--quiet"]
+    if sparse_patterns:
+        _git(["git", "sparse-checkout", "init", "--no-cone"], cwd=destination, run=run)
+        _git(
+            ["git", "sparse-checkout", "set", "--no-cone", *sparse_patterns],
+            cwd=destination,
+            run=run,
+        )
+        fetch_cmd.append("--filter=blob:none")
+    fetch_cmd.extend(["--depth=1", "origin", revision])
     _git(
-        ["git", "fetch", "--quiet", "--depth=1", "origin", revision],
+        fetch_cmd,
         cwd=destination,
         run=run,
         attempts=FETCH_ATTEMPTS,
@@ -203,7 +259,8 @@ def _promote(
     *,
     today: str,
     tool: str = AUDIT_TOOL,
-) -> LockedSkill:
+    force_audit: bool = False,
+) -> tuple[LockedSkill, bool]:
     license_path = checkout / item.license.file
     try:
         license_path.relative_to(checkout)
@@ -220,34 +277,53 @@ def _promote(
         raise LockUpdateError(f"{item.id}: subdirectory missing at {revision}")
     if not (skill / "SKILL.md").is_file() or (skill / "SKILL.md").is_symlink():
         raise LockUpdateError(f"{item.id}: SKILL.md missing at {revision}")
-    promoted = replace(
-        item,
-        revision=revision,
-        content_hash=tree_hash(skill),
-        license=replace(
-            item.license,
-            hash=hashlib.sha256(license_path.read_bytes()).hexdigest(),
-        ),
-        audit=replace(
+    new_hash = tree_hash(skill)
+    new_license_hash = hashlib.sha256(license_path.read_bytes()).hexdigest()
+    can_reuse_audit = (
+        not force_audit
+        and new_hash == item.content_hash
+        and item.audit.status == "approved"
+        and item.audit.tool == tool
+    )
+    audit_lock = (
+        item.audit
+        if can_reuse_audit
+        else replace(
             item.audit,
             status="approved",
             date=today,
             tool=tool,
             evidence=f"{item.source}/commit/{revision}",
+        )
+    )
+    promoted = replace(
+        item,
+        revision=revision,
+        content_hash=new_hash,
+        license=replace(
+            item.license,
+            hash=new_license_hash,
         ),
+        audit=audit_lock,
     )
     verify_checkout(promoted, checkout, revision)
-    return promoted
+    return promoted, not can_reuse_audit
 
 
-def discover_skills(checkout: Path, items: Sequence[LockedSkill]) -> dict[str, str]:
+def discover_skills(
+    checkout: Path,
+    items: Sequence[LockedSkill],
+    *,
+    parents_from: Sequence[LockedSkill] | None = None,
+) -> dict[str, str]:
     """Upstream skill directories next to the locked ones, as {subdirectory: id}.
 
     Scope is the parent directories already represented in the lock: a sibling
     directory with its own SKILL.md is a new skill, while `in-progress/`,
     `misc/` and other sibling trees stay out of discovery.
     """
-    parents = {PurePosixPath(item.subdirectory).parent for item in items}
+    parent_items = items if parents_from is None else parents_from
+    parents = {PurePosixPath(item.subdirectory).parent for item in parent_items}
     known = {item.subdirectory for item in items}
     taken = {item.id for item in items}
     found: dict[str, str] = {}
@@ -421,16 +497,49 @@ def report_blocked(detail: Sequence[tuple[str, Sequence[str]]]) -> None:
         print(f"    ({len(detail) - MAX_BLOCKED_REPORTED} more blocked skills above)")
 
 
+class _LazyAuditLog:
+    """Lazily open the audit log file only when audit output is produced."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._handle: IO[str] | None = None
+        self.written = False
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        if self._handle is None:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = self._path.open("w", encoding="utf-8")
+        self.written = True
+        return self._handle.write(data)
+
+    def flush(self) -> None:
+        if self._handle is not None:
+            self._handle.flush()
+
+    def close(self) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+
 def _audit_skill(
     item: LockedSkill,
     checkout: Path,
     *,
     accept_warn: bool,
     audit: Audit,
+    log_handle: IO[str] | _LazyAuditLog | None = None,
+    verbose: bool = False,
 ) -> None:
     rc, output = audit(checkout / item.subdirectory)
     if output:
-        print(output)
+        if log_handle is not None:
+            log_handle.write(output + "\n")
+            log_handle.flush()
+        if verbose:
+            print(output)
     if rc == 0:
         return
     if rc == 1 and accept_warn:
@@ -456,6 +565,10 @@ def update_lock(
     today: str | None = None,
     aliases: Mapping[str, str] | None = None,
     workdir: Path | None = None,
+    force_audit: bool = False,
+    verbose: bool = False,
+    log_file: Path | None = None,
+    cache: Path | None = None,
 ) -> UpdateResult:
     lock_path = root / LOCK_REL
     try:
@@ -474,12 +587,14 @@ def update_lock(
     blocked_detail: list[tuple[str, tuple[str, ...]]] = []
     added: list[tuple[str, str, str]] = []
     removed: list[LockedSkill] = []
+    audit_log = _LazyAuditLog(log_file) if log_file is not None else None
 
     def _refresh(staging: Path) -> None:
+        tips = _resolve_all_tips(grouped, aliases=aliases, cwd=root, run=run)
         for source, items in grouped.items():
             origin = origin_url(source, aliases)
             print(f"==> lock-update  {source}", flush=True)
-            tip = resolve_tip(origin, cwd=root, run=run)
+            tip = tips[source]
             locked_revisions = sorted({item.revision for item in items})
             if not dry_run and all(item.revision == tip for item in items):
                 # 锁就写在这个 tip 上：上游没有新提交，锁内各子目录和父目录下的
@@ -490,14 +605,20 @@ def update_lock(
                 current.append(source)
                 continue
             checkout = staging / hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
-            materialize(origin, checkout, tip, run=run)
+            materialize(
+                origin,
+                checkout,
+                tip,
+                run=run,
+                sparse_patterns=_update_sparse_patterns(items),
+            )
             gone = [
                 item
                 for item in items
                 if not (checkout / item.subdirectory / "SKILL.md").is_file()
             ]
             kept = [item for item in items if item not in gone]
-            discovered = discover_skills(checkout, kept)
+            discovered = discover_skills(checkout, kept, parents_from=items)
             previous = ",".join(rev[:12] for rev in locked_revisions)
             print(f"    {previous} → {tip[:12]}  ({len(items)} skills)")
             if audit is not None:
@@ -514,6 +635,7 @@ def update_lock(
                 audit_fn = run_audit
 
             promoted_ids: list[str] = []
+            skipped_audit = 0
             for item in gone:
                 print(
                     f"    drop {item.id}  ({item.subdirectory} missing at {tip[:12]})"
@@ -522,10 +644,25 @@ def update_lock(
                 del by_id[item.id]
             for item in kept:
                 try:
-                    promoted = _promote(item, checkout, tip, today=day, tool=tool_label)
-                    _audit_skill(
-                        item, checkout, accept_warn=accept_warn, audit=audit_fn
+                    promoted, needs_audit = _promote(
+                        item,
+                        checkout,
+                        tip,
+                        today=day,
+                        tool=tool_label,
+                        force_audit=force_audit,
                     )
+                    if needs_audit:
+                        _audit_skill(
+                            item,
+                            checkout,
+                            accept_warn=accept_warn,
+                            audit=audit_fn,
+                            log_handle=audit_log,
+                            verbose=verbose,
+                        )
+                    else:
+                        skipped_audit += 1
                 except AuditBlocked as exc:
                     print(f"    keep {item.id} @ {item.revision[:12]}  ({exc})")
                     blocked.append(item.id)
@@ -533,22 +670,30 @@ def update_lock(
                     continue
                 by_id[item.id] = promoted
                 promoted_ids.append(item.id)
+            if skipped_audit:
+                print(f"    unchanged content (audit skipped): {skipped_audit} skill(s)")
             for subdirectory, skill_id in discovered.items():
-                donor = kept[0]
+                donor = kept[0] if kept else items[0]
                 if skill_id in by_id:
                     raise LockUpdateError(
                         f"discovered {skill_id!r} collides with a locked entry"
                     )
                 try:
-                    promoted = _promote(
+                    promoted, _ = _promote(
                         _seed_lock(skill_id, source, subdirectory, donor),
                         checkout,
                         tip,
                         today=day,
                         tool=tool_label,
+                        force_audit=True,
                     )
                     _audit_skill(
-                        promoted, checkout, accept_warn=accept_warn, audit=audit_fn
+                        promoted,
+                        checkout,
+                        accept_warn=accept_warn,
+                        audit=audit_fn,
+                        log_handle=audit_log,
+                        verbose=verbose,
                     )
                 except AuditBlocked as exc:
                     print(f"    skip new {skill_id}  ({exc})")
@@ -558,6 +703,11 @@ def update_lock(
                 by_id[skill_id] = promoted
                 promoted_ids.append(skill_id)
                 added.append((source, skill_id, subdirectory))
+            if not dry_run and promoted_ids:
+                if cache is not None:
+                    warm_checkout_cache(source, tip, checkout, cache=cache)
+                elif aliases is None and workdir is None:
+                    warm_checkout_cache(source, tip, checkout)
             if not promoted_ids and not removed:
                 print(f"    skipped write for {source}: every skill blocked")
                 continue
@@ -572,11 +722,15 @@ def update_lock(
                 )
             )
 
-    if workdir is None:
-        with tempfile.TemporaryDirectory(prefix="dotf-lock-update-") as temporary:
-            _refresh(Path(temporary))
-    else:
-        _refresh(workdir)
+    try:
+        if workdir is None:
+            with tempfile.TemporaryDirectory(prefix="dotf-lock-update-") as temporary:
+                _refresh(Path(temporary))
+        else:
+            _refresh(workdir)
+    finally:
+        if audit_log is not None:
+            audit_log.close()
 
     report_blocked(blocked_detail)
 
@@ -590,6 +744,8 @@ def update_lock(
         + tuple(by_id[skill_id] for _, skill_id, _ in added if skill_id in by_id)
     )
     if not updated and not added and not removed:
+        if log_file is not None and audit_log is not None and audit_log.written:
+            print(f"  audit_log={log_file}")
         print("  done lock-update: already current")
         return UpdateResult(
             updated=(), current=tuple(current), blocked=tuple(blocked), wrote=False
@@ -599,6 +755,8 @@ def update_lock(
     if skills:
         load_lock_bytes(payload)
     if dry_run:
+        if log_file is not None and audit_log is not None and audit_log.written:
+            print(f"  audit_log={log_file}")
         print(
             f"  done lock-update (plan): sources={len(updated)} "
             f"blocked={len(blocked)} writes=none"
@@ -614,6 +772,8 @@ def update_lock(
     for source, skill_id, _ in added:
         added_by_source.setdefault(source, []).append(skill_id)
     _apply_catalog(root, added_by_source, removed)
+    if log_file is not None and audit_log is not None and audit_log.written:
+        print(f"  audit_log={log_file}")
     print(f"  wrote {LOCK_REL}  sources={len(updated)} blocked={len(blocked)}")
     return UpdateResult(
         updated=tuple(updated),
@@ -646,10 +806,39 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="stop when audit-skill.sh exits 1 (warnings only); default is to accept warnings",
     )
+    parser.add_argument(
+        "--force-audit",
+        action="store_true",
+        help="re-run audit even when content_hash and audit tool are unchanged",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print full audit output to stdout in addition to the log file",
+    )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        help="path to write full audit output (default: timestamped file in temp dir)",
+    )
     args = parser.parse_args(argv)
     root = (args.root or repo_root()).resolve()
+    log_file = args.log_file
+    if log_file is None:
+        log_file = (
+            Path(tempfile.gettempdir())
+            / f"skills-lock-update-{datetime.now().strftime('%Y%m%d-%H%M%S')}.log"
+        )
     try:
-        update_lock(root, dry_run=args.dry_run, accept_warn=not args.fail_on_warn)
+        update_lock(
+            root,
+            dry_run=args.dry_run,
+            accept_warn=not args.fail_on_warn,
+            force_audit=args.force_audit,
+            verbose=args.verbose,
+            log_file=log_file,
+        )
     except LockUpdateError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

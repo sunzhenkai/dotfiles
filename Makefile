@@ -3,8 +3,10 @@
 PROJECT_DIR := $(shell pwd)
 LINK_TARGET := $(HOME)/.config/dotfiles
 
-registry validate:
+registry:
 	python3 src/dotf_core/registry.py validate --strict-handlers
+
+validate: registry
 
 test:
 	python3 -m pytest -q
@@ -33,16 +35,20 @@ ci: registry test shellcheck secret-scan skill-hygiene acceptance smoke bash32
 # 警告默认接受并写入；要 fail closed 加 FAIL_ON_WARN=1。
 # critical 审计不过的条目会留在旧 revision，不阻断其它 source。
 skills-lock-update:
-	PYTHONUNBUFFERED=1 python3 src/agents/lock_update.py $(if $(filter 1,$(FAIL_ON_WARN)),--fail-on-warn,)
+	PYTHONUNBUFFERED=1 python3 src/agents/lock_update.py \
+		$(if $(filter 1,$(FAIL_ON_WARN)),--fail-on-warn,) \
+		$(if $(filter 1,$(FORCE_AUDIT)),--force-audit,) \
+		$(if $(filter 1,$(VERBOSE)),--verbose,) \
+		$(if $(AUDIT_LOG),--log-file "$(AUDIT_LOG)",)
 
 # 报告工作区 lock 相对 HEAD 的变化（内容变 / 仅 revision 变 / 条目增删），
 # 并按锁定的 revision 重新取上游、逐 layout 核对已装副本。只读，不写任何东西。
-#   make skills-verify                 只验内容真变的条目
+#   make skills-verify                 只验内容真变/新增/移除的条目
 #   make skills-verify ALL=1           验锁内全部条目
 #   make skills-verify IDS=a,b         验指定条目
 #   make skills-verify VERBOSE=1       连未受影响的条目与全部 finding 一起打印
 skills-verify:
-	@PYTHONUNBUFFERED=1 python3 src/agents/lock_verify.py changed
+	@PYTHONUNBUFFERED=1 python3 src/agents/lock_verify.py changed $(if $(filter 1,$(VERBOSE)),--verbose,)
 	@args="verify"; \
 	[ -n "$(ALL)" ] && args="$$args --all"; \
 	[ -n "$(IDS)" ] && args="$$args --ids $(IDS)"; \

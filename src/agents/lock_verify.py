@@ -117,15 +117,16 @@ def report_changes(root: Path, current: ThirdPartyLock) -> ChangeReport:
     return diff_locks(load_lock_bytes(previous_text), current)
 
 
-def print_changes(report: ChangeReport) -> None:
+def print_changes(report: ChangeReport, *, verbose: bool = False) -> None:
     for skill_id in report.content:
         print(f"~ {skill_id}\tcontent+revision")
-    for skill_id in report.revision_only:
-        print(f"  {skill_id}\trevision only")
     for skill_id in report.added:
         print(f"+ {skill_id}\tnew locked entry")
     for skill_id in report.removed:
         print(f"- {skill_id}\tdropped locked entry")
+    if verbose:
+        for skill_id in report.revision_only:
+            print(f"  {skill_id}\trevision only")
     print(
         f"changed_content={len(report.content)} "
         f"changed_revision_only={len(report.revision_only)} "
@@ -225,51 +226,80 @@ def verify(
     items: Sequence[LockedSkill],
     desired: frozenset[str],
     verbose: bool = False,
+    removed: Sequence[str] = (),
 ) -> int:
-    if not items:
+    if not items and not removed:
         print("nothing to verify")
         return 0
     outside = [item for item in items if item.id not in desired]
     inside = [item for item in items if item.id in desired]
-    sources = len({item.source for item in items})
-    print(f"==> verify {len(items)} skill(s) from {sources} source(s) at locked revisions")
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="dotf-lock-verify-") as temporary:
-        staging_dir = Path(temporary)
-        try:
-            acquired = _acquire(replace(lock, skills=tuple(items)), staging_dir / "acquired")
-        except ThirdPartyLockError as exc:
-            print(f"HASH-FAIL {exc}")
-            return 1
-        print(f"    tree_hash == content_hash: {len(items)}/{len(items)} (license verified)")
-        for item in outside:
-            print(f"  NOT-INSTALLED {item.id} (outside desired set: optional or overlay-disabled)")
-        if not inside:
-            return 0
+    if items:
+        sources = len({item.source for item in items})
+        print(
+            f"==> verify {len(items)} skill(s) from {sources} source(s) at locked revisions"
+        )
+        with tempfile.TemporaryDirectory(prefix="dotf-lock-verify-") as temporary:
+            staging_dir = Path(temporary)
+            try:
+                acquired = _acquire(
+                    replace(lock, skills=tuple(items)), staging_dir / "acquired"
+                )
+            except ThirdPartyLockError as exc:
+                print(f"HASH-FAIL {exc}")
+                return 1
+            print(
+                f"    tree_hash == content_hash: {len(items)}/{len(items)} (license verified)"
+            )
+            for item in outside:
+                print(
+                    f"  NOT-INSTALLED {item.id} (outside desired set: optional or overlay-disabled)"
+                )
+            if inside:
+                for layout in LAYOUTS:
+                    present = [
+                        item
+                        for item in inside
+                        if (skills_target(layout) / item.id).is_dir()
+                    ]
+                    absent = [item for item in inside if item not in present]
+                    report: dict[str, list[str]] = {}
+                    if present:
+                        try:
+                            report = _check_layout(
+                                root, layout, lock, present, acquired
+                            )
+                        except (AgentRuntimeError, ThirdPartyLockError) as exc:
+                            print(f"  {layout.key}: PLAN-FAIL {exc}")
+                            failures += len(present)
+                            continue
+                    for item in present:
+                        lines = sorted(set(report.get(item.id, ())))
+                        if not lines:
+                            if verbose:
+                                print(f"  {layout.key} {item.id}: ok")
+                            continue
+                        failures += 1
+                        print(f"  {layout.key} {item.id}: FAIL")
+                        for line in lines if verbose else lines[:5]:
+                            print(f"      {line}")
+                    for item in absent:
+                        failures += 1
+                        print(f"  {layout.key} {item.id}: FAIL (directory absent)")
+    for skill_id in removed:
+        if skill_id in desired:
+            continue
         for layout in LAYOUTS:
-            present = [item for item in inside if (skills_target(layout) / item.id).is_dir()]
-            absent = [item for item in inside if item not in present]
-            report: dict[str, list[str]] = {}
-            if present:
-                try:
-                    report = _check_layout(root, layout, lock, present, acquired)
-                except (AgentRuntimeError, ThirdPartyLockError) as exc:
-                    print(f"  {layout.key}: PLAN-FAIL {exc}")
-                    failures += len(present)
-                    continue
-            for item in present:
-                lines = sorted(set(report.get(item.id, ())))
-                if not lines:
-                    if verbose:
-                        print(f"  {layout.key} {item.id}: ok")
-                    continue
+            target = skills_target(layout) / skill_id
+            if target.exists() or target.is_symlink():
                 failures += 1
-                print(f"  {layout.key} {item.id}: FAIL")
-                for line in lines if verbose else lines[:5]:
-                    print(f"      {line}")
-            for item in absent:
-                failures += 1
-                print(f"  {layout.key} {item.id}: FAIL (directory absent)")
+                print(
+                    f"  {layout.key} {skill_id}: FAIL (removed from lock but directory still present)"
+                )
+            elif verbose:
+                print(f"  {layout.key} {skill_id}: ok (removed)")
+    if not inside and not removed:
+        return 0
     print(f"failures={failures}")
     return 1 if failures else 0
 
@@ -290,8 +320,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     by_id = {item.id: item for item in lock.skills}
     if args.mode == "changed":
-        print_changes(report_changes(root, lock))
+        print_changes(report_changes(root, lock), verbose=args.verbose)
         return 0
+    removed: Sequence[str] = ()
     if args.all:
         selected = list(lock.skills)
     elif args.ids:
@@ -302,12 +333,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         selected = [by_id[skill_id] for skill_id in requested]
     else:
-        selected = [
-            by_id[skill_id] for skill_id in report_changes(root, lock).verification_targets
-        ]
+        report = report_changes(root, lock)
+        selected = [by_id[skill_id] for skill_id in report.verification_targets]
+        removed = report.removed
     return verify(
-        root, lock=lock, items=selected, desired=resolve_skill_desired_set(root),
+        root,
+        lock=lock,
+        items=selected,
+        desired=resolve_skill_desired_set(root),
         verbose=args.verbose,
+        removed=removed,
     )
 
 
