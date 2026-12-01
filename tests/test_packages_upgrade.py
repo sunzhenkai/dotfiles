@@ -556,3 +556,115 @@ def test_kimi_code_upgrade_self_cmd_and_script_fallback(
     assert script_calls == [
         ("https://code.kimi.com/kimi-code/install.sh", "bash", (), (("KIMI_NO_MODIFY_PATH", "1"),))
     ]
+
+
+def test_unknown_current_is_not_reported_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = packages.STANDALONE_BY_MODULE["mdserve"]
+    monkeypatch.setattr(
+        packages, "_fetch_github_latest", lambda repo, allow_tag_fallback=True: "0.2.0"
+    )
+
+    for current in (None, ""):
+        latest, status, upgradable, reason = packages._probe_standalone_remote(spec, current)
+        assert latest == "0.2.0"
+        assert status == "unknown"
+        assert upgradable is False
+        assert "unreadable" in (reason or "")
+
+    # 有可信 current 时保持原判定
+    latest, status, upgradable, reason = packages._probe_standalone_remote(spec, "0.1.0")
+    assert (latest, status, upgradable) == ("0.2.0", "outdated", True)
+    assert reason is None
+
+    latest, status, upgradable, reason = packages._probe_standalone_remote(spec, "0.2.0")
+    assert (latest, status, upgradable) == ("0.2.0", "up-to-date", False)
+
+
+def test_brew_dual_install_reports_path_standalone_unknown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    brew_prefix = tmp_path / "homebrew"
+    brew_bin = brew_prefix / "bin" / "brew"
+    brew_bin.parent.mkdir(parents=True)
+    brew_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    brew_bin.chmod(0o755)
+
+    mdserve_bin = tmp_path / ".local" / "bin" / "mdserve"
+    mdserve_bin.parent.mkdir(parents=True)
+    mdserve_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    mdserve_bin.chmod(0o755)
+
+    def fake_run(argv: list[str], **kwargs):
+        if argv == [str(brew_bin), "--prefix"]:
+            return _cp(argv, 0, str(brew_prefix))
+        if argv == [str(brew_bin), "update", "--quiet"]:
+            return _cp(argv, 0, "")
+        if argv == [str(brew_bin), "outdated", "--json=v2"]:
+            return _cp(argv, 0, json.dumps({"formulae": [], "casks": []}))
+        if argv == [str(brew_bin), "list", "--versions"]:
+            return _cp(argv, 0, "mdserve 0.1.0\n")
+        if argv == [str(brew_bin), "list", "--cask", "--versions"]:
+            return _cp(argv, 0, "")
+        if argv == [str(mdserve_bin), "version"]:
+            # 旧版构建的 2026-04 伪版本：extract_version 无法解析
+            return _cp(argv, 0, "2026-04\n")
+        return _cp(argv, 1, "")
+
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+    monkeypatch.setattr(packages.mod_registry, "detect_os", lambda: "darwin")
+    monkeypatch.setattr(packages, "resolve_brew", lambda: (str(brew_bin), str(brew_prefix)))
+    monkeypatch.setattr(packages, "resolve_npm", lambda: (None, None))
+    monkeypatch.setattr(packages, "detect_system_pm", lambda: None)
+    monkeypatch.setattr(
+        packages,
+        "resolve_tool_bin",
+        lambda name, extra_dirs=(): str(mdserve_bin) if name == "mdserve" else None,
+    )
+    monkeypatch.setattr(
+        packages,
+        "_fetch_github_latest",
+        lambda repo, allow_tag_fallback=True: "0.2.0" if repo == "sunzhenkai/mdserve" else None,
+    )
+
+    report = packages.check_packages(offline=False)
+    mdserve_items = [item for item in report.items if item.name == "mdserve"]
+    assert len(mdserve_items) == 1
+
+    item = mdserve_items[0]
+    assert item.backend == "standalone"
+    assert item.current is None
+    assert item.latest == "0.2.0"
+    assert item.status == "unknown"
+    assert item.upgradable is False
+    assert item.path == str(mdserve_bin)
+    assert "shadowed" in (item.reason or "")
+    assert report.summary()["unknown"] == 1
+
+
+def test_offline_unknown_current_is_flagged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    mdserve_bin = tmp_path / ".local" / "bin" / "mdserve"
+    mdserve_bin.parent.mkdir(parents=True)
+    mdserve_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    mdserve_bin.chmod(0o755)
+
+    monkeypatch.setattr(packages, "resolve_brew", lambda: (None, None))
+    monkeypatch.setattr(packages, "resolve_npm", lambda: (None, None))
+    monkeypatch.setattr(packages, "detect_system_pm", lambda: None)
+    monkeypatch.setattr(
+        packages,
+        "resolve_tool_bin",
+        lambda name, extra_dirs=(): str(mdserve_bin) if name == "mdserve" else None,
+    )
+    monkeypatch.setattr(
+        packages,
+        "_run_cmd",
+        lambda argv, **kwargs: _cp(argv, 0, "2026-04\n")
+        if argv == [str(mdserve_bin), "version"]
+        else _cp(argv, 1, ""),
+    )
+
+    report = packages.check_packages(offline=True)
+    item = next(i for i in report.items if i.name == "mdserve")
+    assert item.status == "unknown"
+    assert item.upgradable is False
+    assert "offline" in (item.reason or "")

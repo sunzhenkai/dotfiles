@@ -104,3 +104,34 @@ def test_existing_help_and_update_untouched(tmp_home: Path) -> None:
     assert "outdated" in res.stdout
     assert "upgrade" in res.stdout
     assert "模块动作没有 update" in res.stdout
+
+
+def test_outdated_renders_unknown_current_and_path_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_report = packages.CheckReport(
+        os_id="darwin",
+        backends=[packages.BackendInfo("standalone", True)],
+        items=[
+            packages.PackageItem(
+                name="mdserve",
+                backend="standalone",
+                current=None,
+                latest="0.2.0",
+                status="unknown",
+                upgradable=False,
+                module="mdserve",
+                path="/Users/user/.local/bin/mdserve",
+                reason="current version unreadable",
+            )
+        ],
+    )
+    monkeypatch.setattr(packages, "check_packages", lambda **kwargs: fake_report)
+
+    rc = cli_main(["outdated"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "mdserve" in out
+    assert "unknown" in out
+    assert "未知 1 项" in out
+    assert "/Users/user/.local/bin/mdserve" in out

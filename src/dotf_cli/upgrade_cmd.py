@@ -16,7 +16,7 @@ _OUTDATED_HELP = """用法: dotf outdated [target...] [--all] [--offline] [--jso
   只读检查本机已装软件/工具的可用更新（自动排除 SDK/运行时/编译器）
 
   target...   按后端（brew/npm/standalone/tools）、模块名或包名过滤
-  --all       展示全部已检查条目（含 up-to-date / pinned / excluded）
+  --all       展示全部已检查条目（含 up-to-date / unknown / pinned / excluded）
   --offline   仅本地探测（不访问网络与远端源）
   --json      输出 JSON 报告"""
 
@@ -108,6 +108,8 @@ def _status_badge(status: str) -> str:
         return term.paint("self-update", "accent")
     if status == "up-to-date":
         return term.paint("up-to-date", "ok")
+    if status == "unknown":
+        return term.paint("unknown", "warn")
     if status == "system-managed":
         return term.paint("system-managed", "dim")
     if status == "pinned":
@@ -138,7 +140,7 @@ def _render_check_human(
         visible = [
             item
             for item in items
-            if item.status in ("outdated", "self-update", "error")
+            if item.status in ("outdated", "self-update", "error", "unknown")
             or (item.status == "system-managed" and bool(item.latest))
         ]
 
@@ -174,12 +176,30 @@ def _render_check_human(
             ver_info = f" ({item.current or '?'} -> {item.latest})" if item.latest else ""
             print(f"  {item.name}{ver_info}: {item.upgrade_hint}")
 
+    unknown_hints = [item for item in items if item.status == "unknown" and item.path]
+    if unknown_hints:
+        print()
+        print(term.paint("当前版本无法确认（PATH 实际命中以下二进制，请手动核对）:", "dim"))
+        for item in unknown_hints:
+            print(f"  {item.name}: {item.path}")
+
     s = report.summary()
-    print()
-    print(
-        f"已检查 {s['total']} 项 · 可更新 {s['outdated']} 项 · 自查更新 {s['self_update']} 项 · "
-        f"已最新 {s['up_to_date']} 项 · 系统托管 {s['system_managed']} 项 · 已排除 SDK {s['excluded']} 项"
+    summary_bits = [
+        f"已检查 {s['total']} 项",
+        f"可更新 {s['outdated']} 项",
+        f"自查更新 {s['self_update']} 项",
+    ]
+    if s["unknown"]:
+        summary_bits.append(f"未知 {s['unknown']} 项")
+    summary_bits.extend(
+        [
+            f"已最新 {s['up_to_date']} 项",
+            f"系统托管 {s['system_managed']} 项",
+            f"已排除 SDK {s['excluded']} 项",
+        ]
     )
+    print()
+    print(" · ".join(summary_bits))
 
 
 def _render_upgrade_results_human(upgrade_report: packages.UpgradeReport) -> None:
