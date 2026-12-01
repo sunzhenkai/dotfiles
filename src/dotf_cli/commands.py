@@ -84,6 +84,8 @@ _CONFIG_USAGE = """用法: dotf config [--check|--apply] [选项...]
   --check             只读对账（默认）；漂移是会话数据，不是命令失败
   --apply             只对 drift 模块执行 config；conflict/error 模块跳过并报非零
   --migrate-links     apply 时也处理旧软链 → 当前 copy 策略的迁移项（默认跳过）
+  --on-conflict MODE  apply 时处理冲突模块策略（block|backup；backup 时纳入冲突模块）
+  --takeover MODE     apply 时接管无主文件策略（skip|backup；backup 时纳入冲突模块）
   --modules a,b       只检查指定模块（可重复；显式模块即使目标不存在也检查）
   --all               同时报告目标不存在的模块（默认跳过）
   --format FORMAT     table（默认）/ tsv / json；tsv 行首为 CONFIGDRIFT
@@ -119,6 +121,28 @@ def cmd_config(ctx: Ctx, argv: list[str]) -> int:
             ctx.dry_run = True
         elif arg == "--json":
             fmt = "json"
+        elif arg == "--on-conflict" or arg.startswith("--on-conflict="):
+            if arg == "--on-conflict":
+                i += 1
+                if i >= len(argv):
+                    raise DotfError("usage", "错误: --on-conflict 需要参数（block|backup）")
+                value = argv[i]
+            else:
+                value = arg.split("=", 1)[1]
+            if value not in ("block", "backup"):
+                raise DotfError("usage", "错误: --on-conflict 只接受 block 或 backup")
+            ctx.on_conflict = value
+        elif arg == "--takeover" or arg.startswith("--takeover="):
+            if arg == "--takeover":
+                i += 1
+                if i >= len(argv):
+                    raise DotfError("usage", "错误: --takeover 需要参数（skip|backup）")
+                value = argv[i]
+            else:
+                value = arg.split("=", 1)[1]
+            if value not in ("skip", "backup"):
+                raise DotfError("usage", "错误: --takeover 只接受 skip 或 backup")
+            ctx.on_takeover = value
         elif arg in ("--modules", "--format"):
             i += 1
             if i >= len(argv):
@@ -195,22 +219,64 @@ def cmd_config(ctx: Ctx, argv: list[str]) -> int:
 
     conflicts = [a.name for a in audits if a.status == "conflict"]
     migrations = [a.name for a in audits if a.status == "migration"]
+    apply_conflicts = ctx.on_conflict == "backup" or ctx.on_takeover == "backup"
     if errors:
         print("跳过对账失败模块: " + "; ".join(f"{a.name}: {a.message}" for a in errors))
-    if conflicts:
+    if conflicts and not apply_conflicts:
         print("跳过冲突模块（需人工处理）: " + ", ".join(conflicts))
     if migrations and not migrate_links:
         print("跳过旧软链迁移模块（--migrate-links 才处理）: " + ", ".join(migrations))
     changed = [a.name for a in audits if a.status == "changed"]
     if migrate_links:
         changed.extend(migrations)
-    skipped = bool(errors or conflicts or (migrations and not migrate_links))
+    if apply_conflicts:
+        changed.extend(conflicts)
+    skipped = bool(errors or (conflicts and not apply_conflicts) or (migrations and not migrate_links))
     if not changed:
         print("✓ 没有可应用的模块配置漂移")
         return 1 if skipped else 0
     print("将对漂移模块执行 config: " + ", ".join(changed))
     plan_and_run(ctx, "config", modules_csv=",".join(changed))
     return 1 if skipped else 0
+
+
+def cmd_overlay(ctx: Ctx, argv: list[str]) -> int:
+    if not argv or argv[0] in HELP:
+        print("用法: dotf overlay lint [--fix]")
+        return 0
+    sub = argv[0]
+    if sub != "lint":
+        raise DotfError("usage", f"错误: overlay 不支持子命令 '{sub}'（仅支持 lint）")
+    fix = False
+    for arg in argv[1:]:
+        if arg in HELP:
+            print("用法: dotf overlay lint [--fix]")
+            return 0
+        if arg == "--fix":
+            fix = True
+        else:
+            raise DotfError("usage", f"错误: overlay lint 不接受参数 '{arg}'")
+
+    from dotf_core.overlays import OverlayError, lint_overlays
+
+    try:
+        issues, fixed_files = lint_overlays(
+            REPO_ROOT,
+            home=Path(os.environ.get("HOME", str(Path.home()))),
+            fix=fix,
+        )
+    except (OSError, OverlayError, ValueError) as exc:
+        raise DotfError("env", f"overlay 检查失败: {exc}") from exc
+
+    if not issues:
+        print("✓ overlay 检查通过，无问题")
+        return 0
+    for issue in issues:
+        print(f"! {issue}")
+    if fix:
+        print(f"✓ 已自动修复 {len(fixed_files)} 个 overlay 文件（已生成 .bak-* 备份）")
+        return 0
+    return 1
 
 
 def cmd_tui(ctx: Ctx, argv: list[str]) -> int:

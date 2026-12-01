@@ -13,6 +13,7 @@ from .commands import (
     cmd_config,
     cmd_init,
     cmd_outdated,
+    cmd_overlay,
     cmd_path,
     cmd_pull,
     cmd_retry,
@@ -134,6 +135,9 @@ def _dispatch(ctx: Ctx, args: list[str]) -> int:
         if a == "config":
             _guard_independent("config", modules, acting())
             return cmd_config(ctx, args[i + 1 :])
+        if a == "overlay":
+            _guard_independent("overlay", modules, acting())
+            return cmd_overlay(ctx, args[i + 1 :])
         if a == "outdated":
             _guard_independent("outdated", modules, acting())
             return cmd_outdated(ctx, args[i + 1 :])

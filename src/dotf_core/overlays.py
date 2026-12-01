@@ -382,9 +382,115 @@ def migrate_legacy(repo_root: Path, *, home: Path | None = None) -> Path:
     return _write_new_overlay(repo_root, destination, loaded.data)
 
 
+def _strip_toml_sections(toml_text: str, conflict_sections: set[str]) -> tuple[str, list[str]]:
+    """Remove top-level TOML table sections whose names collide with base codex config."""
+    removed: list[str] = []
+    out_lines: list[str] = []
+    skipping = False
+    header_re = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
+    for line in toml_text.splitlines(keepends=True):
+        m = header_re.match(line)
+        if m:
+            sec = m.group(1).strip().strip("\"'")
+            top = sec.split(".", 1)[0]
+            if sec in conflict_sections or top in conflict_sections:
+                skipping = True
+                if sec not in removed:
+                    removed.append(sec)
+                continue
+            skipping = False
+        if not skipping:
+            out_lines.append(line)
+    return "".join(out_lines), removed
+
+
+def lint_overlays(
+    repo_root: Path,
+    *,
+    home: Path | None = None,
+    fix: bool = False,
+) -> tuple[list[str], list[Path]]:
+    """Inspect external overlays for null skill lists, retired skills, and duplicate codex TOML tables."""
+    import datetime
+    import shutil
+    from .atomic import atomic_write
+
+    directory = overlay_directory(home)
+    if not directory.exists():
+        return [], []
+    if directory.is_symlink() or not directory.is_dir():
+        raise OverlayError(f"overlay directory must be a real directory: {directory}")
+
+    catalog = catalog_from_repo(repo_root)
+    base_codex_path = repo_root / "agents" / "vendors" / "codex" / "config.toml"
+    base_codex_tables: set[str] = set()
+    if base_codex_path.is_file():
+        base_doc = tomllib.loads(base_codex_path.read_text(encoding="utf-8"))
+        base_codex_tables = {k for k, v in base_doc.items() if isinstance(v, dict)}
+
+    issues: list[str] = []
+    fixed_files: list[Path] = []
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    for path in sorted(directory.glob("*.yaml")):
+        raw = _read_yaml_file(path)
+        if not isinstance(raw, dict):
+            issues.append(f"{path}: overlay root must be a mapping")
+            continue
+        doc = copy.deepcopy(raw)
+        changed = False
+
+        agents = doc.get("agents")
+        if isinstance(agents, dict):
+            for key in ("enabled_skills", "disabled_skills"):
+                if key not in agents:
+                    continue
+                val = agents[key]
+                if val is None:
+                    issues.append(f"{path}: agents.{key} is null (expected list)")
+                    if fix:
+                        agents[key] = []
+                        changed = True
+                elif isinstance(val, list):
+                    retired = [s for s in val if isinstance(s, str) and s not in catalog.skills]
+                    if retired:
+                        issues.append(f"{path}: agents.{key} references retired/unknown skills: {', '.join(retired)}")
+                        if fix:
+                            agents[key] = [s for s in val if not (isinstance(s, str) and s not in catalog.skills)]
+                            changed = True
+
+        codex = doc.get("codex")
+        if isinstance(codex, dict) and isinstance(codex.get("local_toml"), str) and base_codex_tables:
+            lt = codex["local_toml"]
+            try:
+                lt_doc = tomllib.loads(lt)
+            except tomllib.TOMLDecodeError:
+                lt_doc = {}
+            dup_tables = {k for k, v in lt_doc.items() if isinstance(v, dict) and k in base_codex_tables}
+            if dup_tables:
+                issues.append(f"{path}: codex.local_toml duplicates base tables: {', '.join(sorted(dup_tables))}")
+                if fix:
+                    cleaned, _ = _strip_toml_sections(lt, dup_tables)
+                    codex["local_toml"] = cleaned
+                    changed = True
+
+        if fix and changed:
+            validate_overlay_document(doc, catalog, label=str(path))
+            bak = path.with_name(f"{path.name}.bak-{ts}")
+            shutil.copy2(path, bak)
+            os.chmod(bak, 0o600)
+            payload = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False).encode("utf-8")
+            boundary = path.parent if home is None else xdg_config_home(home)
+            atomic_write(path, payload, root=boundary, format="yaml", mode=0o600)
+            fixed_files.append(path)
+
+    return issues, fixed_files
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Initialize or migrate external dotf overlays")
-    parser.add_argument("command", choices=("init", "migrate", "check"))
+    parser = argparse.ArgumentParser(description="Initialize, migrate, or lint external dotf overlays")
+    parser.add_argument("command", choices=("init", "migrate", "check", "lint"))
+    parser.add_argument("--fix", action="store_true", help="auto-fix lint issues with backup")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
     repo = args.repo_root.resolve(strict=True)
@@ -395,6 +501,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "migrate":
             path = migrate_legacy(repo)
             print(f"migrated legacy config to external overlay: {path}")
+        elif args.command == "lint":
+            issues, fixed = lint_overlays(repo, fix=args.fix)
+            for issue in issues:
+                print(f"! {issue}")
+            if args.fix and fixed:
+                print(f"fixed {len(fixed)} overlay file(s)")
+            return 1 if (issues and not args.fix) else 0
         else:
             loaded = load_overlays(repo_root=repo, catalog=catalog_from_repo(repo))
             print(f"overlay schema v{OVERLAY_SCHEMA_VERSION}: {len(loaded.files)} external file(s) valid")

@@ -228,3 +228,44 @@ install_codex
     output = tmp_home / ".codex" / "config.toml"
     assert '/external/work' in output.read_text(encoding="utf-8")
     assert not (ROOT / "agents" / "vendors" / "codex" / "config.local.toml").exists()
+
+
+def test_lint_overlays_detects_and_fixes_null_retired_and_duplicate_codex_table(tmp_home: Path) -> None:
+    from dotf_core.overlays import catalog_from_repo, lint_overlays
+
+    overlay_path = overlay_directory(tmp_home) / "00-local.yaml"
+    overlay_path.parent.mkdir(parents=True, exist_ok=True)
+    overlay_path.write_text(
+        "schema_version: 1\n"
+        "kind: dotf-overlay\n"
+        "agents:\n"
+        "  enabled_skills:\n"
+        "  disabled_skills:\n"
+        "  - commit-push\n"
+        "  - non-existent-retired-skill\n"
+        "codex:\n"
+        "  local_toml: |\n"
+        "    [projects.\"/tmp/demo\"]\n"
+        "    trust_level = \"trusted\"\n"
+        "    [shell_environment_policy]\n"
+        "    inherit = \"all\"\n",
+        encoding="utf-8",
+    )
+
+    issues, fixed = lint_overlays(ROOT, home=tmp_home, fix=False)
+    assert len(issues) == 3
+    assert fixed == []
+
+    issues2, fixed2 = lint_overlays(ROOT, home=tmp_home, fix=True)
+    assert len(issues2) == 3
+    assert fixed2 == [overlay_path]
+    assert list(overlay_path.parent.glob("00-local.yaml.bak-*"))
+
+    issues3, _ = lint_overlays(ROOT, home=tmp_home, fix=False)
+    assert issues3 == []
+    loaded = load_overlays(repo_root=ROOT, catalog=catalog_from_repo(ROOT), home=tmp_home)
+    assert loaded.agents["enabled_skills"] == []
+    assert loaded.agents["disabled_skills"] == ["commit-push"]
+    assert "shell_environment_policy" not in (loaded.codex_local_toml or "")
+    assert '/tmp/demo' in (loaded.codex_local_toml or "")
+

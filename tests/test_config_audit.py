@@ -104,3 +104,30 @@ def test_cli_config_apply_only_named_module_then_check_is_clean(tmp_home: Path) 
     after = run_dotf("config", "--check", "--modules", "git", "--format", "tsv")
     assert after.returncode == 0
     assert after.stdout == "CONFIGDRIFT\tgit\t(module)\tok\t\n"
+
+
+def test_cli_config_apply_with_on_conflict_and_takeover_backup(tmp_home: Path) -> None:
+    target = tmp_home / ".config" / "git"
+    target.mkdir(parents=True)
+    (target / "gitconfig").write_text("[user]\n\tname = local-custom\n", encoding="utf-8")
+
+    before = run_dotf("config", "--check", "--modules", "git", "--format", "tsv")
+    assert "CONFIGDRIFT\tgit\t(module)\tconflict\t" in before.stdout
+
+    applied = run_dotf(
+        "config",
+        "--apply",
+        "--modules",
+        "git",
+        "--on-conflict",
+        "backup",
+        "--takeover",
+        "backup",
+        "--yes",
+    )
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+
+    after = run_dotf("config", "--check", "--modules", "git", "--format", "tsv")
+    assert after.returncode == 0
+    assert after.stdout == "CONFIGDRIFT\tgit\t(module)\tok\t\n"
+
