@@ -146,10 +146,16 @@ def _opencode_factory(repo_root: Path):
 
         actual_raw = context.actual_files.get("opencode.json")
         actual_doc = _json_object(actual_raw, label="OpenCode target")
+        merged = opencode_merge(actual_doc or None, source_doc)
+        # Preserve original bytes/key order when semantically equal so CLI key
+        # reordering (e.g. `opencode mcp add`) does not trigger false drift.
+        content: bytes | dict[str, Any] = (
+            actual_raw if actual_raw is not None and merged == actual_doc else merged
+        )
         outputs.append(
             ProducedFile(
                 "opencode.json",
-                opencode_merge(actual_doc or None, source_doc),
+                content,
                 format="json",
                 reconcile_owned=actual_raw is not None,
             )
@@ -256,6 +262,280 @@ def _codex_harvest_runtime_projects(managed: str, actual: str | None) -> str:
     return text + "".join(extras)
 
 
+_CODEX_TABLE_HEADER_RE = re.compile(r"^\s*\[(?:\[)?\s*([^\]]+?)\s*\](?:\])?\s*(?:#.*)?$")
+
+
+def _toml_subset_matches(managed: Mapping[str, Any], actual: Mapping[str, Any]) -> bool:
+    """Return True when every key/value in ``managed`` is present and equal in ``actual``."""
+    for key, expected in managed.items():
+        if key not in actual:
+            return False
+        current = actual[key]
+        if isinstance(expected, Mapping):
+            if not isinstance(current, Mapping) or not _toml_subset_matches(expected, current):
+                return False
+        elif current != expected:
+            return False
+    return True
+
+
+def _strip_toml_comment(line: str) -> str:
+    """Strip an unquoted trailing TOML comment from a single line."""
+    in_dq = False
+    in_sq = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if in_dq:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_dq = False
+        elif in_sq:
+            if ch == "'":
+                in_sq = False
+        else:
+            if ch == '"':
+                in_dq = True
+            elif ch == "'":
+                in_sq = True
+            elif ch == "#":
+                return line[:idx]
+    return line
+
+
+def _toml_bracket_delta(line: str, state: dict[str, Any]) -> int:
+    """Update multiline string state and return net bracket/brace delta outside strings."""
+    delta = 0
+    i = 0
+    n = len(line)
+    while i < n:
+        ml = state["ml"]
+        if ml is not None:
+            if line.startswith(ml, i):
+                state["ml"] = None
+                i += 3
+                continue
+            if ml == '"""' and line[i] == "\\":
+                i += 2
+                continue
+            i += 1
+            continue
+        ch = line[i]
+        if state["sq"]:
+            if ch == "'":
+                state["sq"] = False
+            i += 1
+            continue
+        if state["dq"]:
+            if state["esc"]:
+                state["esc"] = False
+            elif ch == "\\":
+                state["esc"] = True
+            elif ch == '"':
+                state["dq"] = False
+            i += 1
+            continue
+        if line.startswith('"""', i):
+            state["ml"] = '"""'
+            i += 3
+            continue
+        if line.startswith("'''", i):
+            state["ml"] = "'''"
+            i += 3
+            continue
+        if ch == '"':
+            state["dq"] = True
+        elif ch == "'":
+            state["sq"] = True
+        elif ch == "#":
+            break
+        elif ch in "[{":
+            delta += 1
+        elif ch in "]}":
+            delta -= 1
+        i += 1
+    return delta
+
+
+def _split_toml_sections(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Split TOML text into top-level lines and ``(header_line, body_lines)`` sections."""
+    lines = text.splitlines(keepends=True)
+    top_lines: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
+    cur_header: str | None = None
+    cur_body: list[str] = []
+    depth = 0
+    state: dict[str, Any] = {"ml": None, "dq": False, "sq": False, "esc": False}
+
+    for line in lines:
+        in_top_context = depth == 0 and state["ml"] is None and not state["dq"] and not state["sq"]
+        if in_top_context and _CODEX_TABLE_HEADER_RE.match(line.rstrip("\r\n")):
+            if cur_header is not None:
+                sections.append((cur_header, cur_body))
+            cur_header = line
+            cur_body = []
+            continue
+        if cur_header is None:
+            top_lines.append(line)
+        else:
+            cur_body.append(line)
+        depth = max(0, depth + _toml_bracket_delta(line, state))
+
+    if cur_header is not None:
+        sections.append((cur_header, cur_body))
+    return top_lines, sections
+
+
+def _extract_toml_statements(lines: list[str]) -> list[tuple[str, str]]:
+    """Extract ``(key, raw_statement)`` pairs from a list of TOML body/top lines."""
+    stmts: list[tuple[str, str]] = []
+    buf: list[str] = []
+    depth = 0
+    state: dict[str, Any] = {"ml": None, "dq": False, "sq": False, "esc": False}
+
+    for line in lines:
+        stripped = line.strip()
+        if not buf and (not stripped or stripped.startswith("#")):
+            continue
+        buf.append(line)
+        depth = max(0, depth + _toml_bracket_delta(line, state))
+        if depth == 0 and state["ml"] is None and not state["dq"] and not state["sq"]:
+            raw_stmt = "".join(buf)
+            try:
+                parsed = tomllib.loads(raw_stmt)
+            except tomllib.TOMLDecodeError:
+                parsed = {}
+            if len(parsed) == 1:
+                key = next(iter(parsed))
+                stmts.append((key, raw_stmt if raw_stmt.endswith("\n") else f"{raw_stmt}\n"))
+            buf = []
+    return stmts
+
+
+def _trim_trailing_trivia(lines: list[str]) -> list[str]:
+    trimmed = list(lines)
+    while trimmed and trimmed[-1].lstrip().startswith("#"):
+        trimmed.pop()
+    while trimmed and not trimmed[-1].strip():
+        trimmed.pop()
+    return trimmed
+
+
+def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
+    """Preserve unmanaged top-level keys, extra table keys, and unmanaged tables."""
+    managed_doc = tomllib.loads(managed)
+    actual_top, actual_sections = _split_toml_sections(actual)
+
+    # 1. Unmanaged top-level keys -> insert before first table in managed
+    extra_top: list[str] = []
+    for key, raw_stmt in _extract_toml_statements(actual_top):
+        if key not in managed_doc:
+            extra_top.append(raw_stmt)
+
+    # 2. Extra keys in managed single-level tables (excluding projects) & unmanaged tables
+    extra_table_stmts: dict[str, list[str]] = {}
+    extra_blocks: list[str] = []
+    managed_projects = set(
+        str(k) for k in (managed_doc.get("projects") or {}) if isinstance(managed_doc.get("projects"), dict)
+    )
+
+    for header, body in actual_sections:
+        clean_body = _trim_trailing_trivia(body)
+        block = header + "".join(clean_body)
+        if not block.endswith("\n"):
+            block += "\n"
+        try:
+            parsed = tomllib.loads(block)
+        except tomllib.TOMLDecodeError:
+            continue
+        if not parsed:
+            continue
+
+        top_key = next(iter(parsed))
+        if top_key == "projects":
+            proj_keys = _codex_project_keys(block)
+            if not proj_keys or proj_keys <= managed_projects:
+                continue
+            extra_blocks.append(block)
+            managed_projects |= proj_keys
+            continue
+
+        if top_key not in managed_doc:
+            extra_blocks.append(block)
+            continue
+
+        # top_key is in managed_doc: check if it's a single-level table or a subtable
+        top_val = parsed[top_key]
+        managed_val = managed_doc[top_key]
+        if not isinstance(top_val, dict) or not isinstance(managed_val, dict):
+            continue
+
+        # Detect subtable like [root.sub] by checking header dot depth outside quotes
+        header_inner = _strip_toml_comment(header).strip().strip("[]").strip()
+        is_subtable = "." in header_inner and not (
+            header_inner.startswith(('"', "'")) and header_inner.endswith(('"', "'"))
+        )
+        if is_subtable:
+            sub_keys = set(top_val.keys())
+            if not (sub_keys <= set(managed_val.keys())):
+                extra_blocks.append(block)
+        else:
+            missing_stmts = [
+                raw_stmt
+                for k, raw_stmt in _extract_toml_statements(clean_body)
+                if k not in managed_val
+            ]
+            if missing_stmts:
+                extra_table_stmts.setdefault(top_key, []).extend(missing_stmts)
+
+    # Assemble managed text with extra_top and extra_table_stmts
+    m_top, m_sections = _split_toml_sections(managed)
+    out_parts: list[str] = []
+    if extra_top:
+        top_text = "".join(m_top).rstrip("\n")
+        if top_text:
+            out_parts.append(top_text + "\n")
+        out_parts.append("".join(extra_top))
+        if m_sections:
+            out_parts.append("\n")
+    else:
+        out_parts.append("".join(m_top))
+
+    for idx, (header, body) in enumerate(m_sections):
+        sec_text = header + "".join(body)
+        try:
+            sec_parsed = tomllib.loads(sec_text)
+        except tomllib.TOMLDecodeError:
+            sec_parsed = {}
+        sec_key = next(iter(sec_parsed)) if sec_parsed else None
+        if sec_key and sec_key in extra_table_stmts:
+            # Insert before trailing blank lines of this section
+            body_trimmed = list(body)
+            trailing_blanks: list[str] = []
+            while body_trimmed and not body_trimmed[-1].strip():
+                trailing_blanks.insert(0, body_trimmed.pop())
+            sec_text = header + "".join(body_trimmed)
+            if not sec_text.endswith("\n"):
+                sec_text += "\n"
+            sec_text += "".join(extra_table_stmts[sec_key]) + "".join(trailing_blanks)
+            if idx + 1 < len(m_sections) and not trailing_blanks:
+                sec_text += "\n"
+        out_parts.append(sec_text)
+
+    assembled = "".join(out_parts)
+    if extra_blocks:
+        if assembled and not assembled.endswith("\n"):
+            assembled += "\n"
+        if assembled and not assembled.endswith("\n\n"):
+            assembled += "\n"
+        assembled += "\n".join(b.rstrip("\n") for b in extra_blocks) + "\n"
+
+    tomllib.loads(assembled)
+    return assembled
+
+
 def codex_merge(
     base: str,
     local: str | None = None,
@@ -268,7 +548,17 @@ def codex_merge(
         text += _CODEX_LOCAL_MARKER + local
         if not text.endswith("\n"):
             text += "\n"
-    return codex_expand_env(_codex_harvest_runtime_projects(text, actual))
+    managed_text = codex_expand_env(text)
+    if not actual or not actual.strip():
+        return managed_text
+    try:
+        managed_doc = tomllib.loads(managed_text)
+        actual_doc = tomllib.loads(actual)
+    except tomllib.TOMLDecodeError:
+        return codex_expand_env(_codex_harvest_runtime_projects(text, actual))
+    if _toml_subset_matches(managed_doc, actual_doc):
+        return actual
+    return _codex_harvest_unmanaged(managed_text, actual)
 
 
 def _codex_factory(repo_root: Path, home: Path):

@@ -137,6 +137,54 @@ def test_install_opencode_keeps_existing_keys_on_reinstall(tmp_home: Path) -> No
     assert not (target / ".dotf-profile").exists()
 
 
+def test_opencode_producer_preserves_key_order_when_semantically_equal(tmp_home: Path) -> None:
+    r = _install(tmp_home)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg_path = tmp_home / ".config" / "opencode" / "opencode.json"
+    # Simulate `opencode mcp add` rewriting keys in alphabetical order and putting `type` first in mcp.servers.*
+    reordered = {
+        "$schema": "https://opencode.ai/config.json",
+        "agents": _vendor()["agents"],
+        "mcp": {
+            "servers": {
+                "playwright": {
+                    "type": "local",
+                    "command": ["npx", "-y", "@playwright/mcp@latest"],
+                }
+            }
+        },
+        "model": "senv-api/deepseek-v4.1-flash",
+        "plugins": _vendor()["plugins"],
+    }
+    raw_before = json.dumps(reordered, ensure_ascii=False, indent=2) + "\n"
+    cfg_path.write_text(raw_before, encoding="utf-8")
+
+    # Apply reconciles manifest metadata without rewriting bytes/key order; subsequent check is unchanged
+    app = subprocess.run(
+        ["bash", str(ROOT / "bin" / "dotf"), "config", "--apply", "--modules", "opencode", "--yes"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "HOME": str(tmp_home)},
+        cwd=str(ROOT),
+        check=False,
+    )
+    assert app.returncode == 0, app.stdout + app.stderr
+    assert cfg_path.read_text(encoding="utf-8") == raw_before
+
+    chk = subprocess.run(
+        ["bash", str(ROOT / "bin" / "dotf"), "config", "--check", "--modules", "opencode", "--json"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "HOME": str(tmp_home)},
+        cwd=str(ROOT),
+        check=False,
+    )
+    assert chk.returncode == 0, chk.stdout + chk.stderr
+    data = json.loads(chk.stdout)
+    assert data["modules"][0]["state"] == "ok"
+    assert cfg_path.read_text(encoding="utf-8") == raw_before
+
+
 def test_cli_rejects_llm_provider_switch_flags() -> None:
     for args in (
         ["opencode", "-f", "kimi", "--dry-run"],

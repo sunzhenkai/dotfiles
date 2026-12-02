@@ -225,3 +225,86 @@ def test_vendor_files_have_no_company_secrets() -> None:
         assert not key_re.search(text), f"{path} leaked a token"
         for token in banned:
             assert token not in text, f"{path} still mentions {token}"
+
+
+def test_merge_preserves_unmanaged_keys_and_tables_when_satisfied(monkeypatch: object) -> None:
+    monkeypatch.setenv("KEEP_LITERAL_SECRET", "do-not-expand-me")
+    base = (VENDOR / "config.toml").read_text(encoding="utf-8")
+    actual = (
+        'approval_policy = "on-request"\n'
+        'sandbox_mode = "workspace-write"\n'
+        'model = "deepseek-v4.1-flash"\n'
+        'model_provider = "senv-open-design"\n'
+        'web_search = "disabled"\n\n'
+        '[shell_environment_policy]\ninherit = "core"\n\n'
+        '[tui]\nnotifications = ["agent-turn-complete", "approval-requested"]\n'
+        "screen_reader_detection_done = true\n\n"
+        '[model_providers.senv-open-design]\nname = "OpenDesign"\nenv_key = "SENV_OPEN_DESIGN_API_KEY"\n\n'
+        '[mcp_servers.demo]\ncommand = "echo"\nargs = ["${KEEP_LITERAL_SECRET}"]\n\n'
+        "[features]\nhooks = true\n\n"
+        '[hooks.state]\nenabled = true\n'
+    )
+    out = merge(base, actual=actual)
+    assert out == actual
+    assert "do-not-expand-me" not in out
+
+
+def test_merge_rebuilds_preserving_unmanaged_when_managed_changes(monkeypatch: object) -> None:
+    monkeypatch.setenv("KEEP_LITERAL_SECRET", "do-not-expand-me")
+    base = (VENDOR / "config.toml").read_text(encoding="utf-8")
+    actual = (
+        'approval_policy = "untrusted"\n'
+        'sandbox_mode = "workspace-write"\n'
+        'model = "deepseek-v4.1-flash"\n'
+        'model_provider = "senv-open-design"\n'
+        'web_search = "disabled"\n\n'
+        '[shell_environment_policy]\ninherit = "core"\n\n'
+        '[tui]\nnotifications = ["agent-turn-complete"]\n'
+        "screen_reader_detection_done = true\n\n"
+        '[model_providers.senv-open-design]\nname = "OpenDesign"\nenv_key = "SENV_OPEN_DESIGN_API_KEY"\n\n'
+        '[mcp_servers.demo]\ncommand = "echo"\nargs = ["${KEEP_LITERAL_SECRET}"]\n\n'
+        "[features]\nhooks = true\n\n"
+        '[projects."/tmp/demo"]\ntrust_level = "untrusted"\n'
+    )
+    local = '[projects."/tmp/demo"]\ntrust_level = "trusted"\n'
+    out = merge(base, local, actual=actual)
+    parsed = tomllib.loads(out)
+    assert parsed["approval_policy"] == "on-request"
+    assert parsed["model"] == "deepseek-v4.1-flash"
+    assert parsed["model_provider"] == "senv-open-design"
+    assert parsed["web_search"] == "disabled"
+    assert parsed["tui"]["notifications"] == ["agent-turn-complete", "approval-requested"]
+    assert parsed["tui"]["screen_reader_detection_done"] is True
+    assert parsed["model_providers"]["senv-open-design"]["env_key"] == "SENV_OPEN_DESIGN_API_KEY"
+    assert parsed["mcp_servers"]["demo"]["args"] == ["${KEEP_LITERAL_SECRET}"]
+    assert parsed["features"]["hooks"] is True
+    assert parsed["projects"]["/tmp/demo"]["trust_level"] == "trusted"
+    # web_search must remain in the top-level section before the first [table]
+    assert out.index('web_search = "disabled"') < out.index("[shell_environment_policy]")
+
+
+def test_install_codex_preserves_provider_and_mcp_roundtrip(tmp_home: Path) -> None:
+    first = _install(tmp_home)
+    assert first.returncode == 0, first.stdout + first.stderr
+    cfg_path = tmp_home / ".codex" / "config.toml"
+    enriched = (
+        'model = "deepseek-v4.1-flash"\n'
+        'model_provider = "senv-open-design"\n'
+        'web_search = "disabled"\n'
+        + cfg_path.read_text(encoding="utf-8")
+        + '\n[model_providers.senv-open-design]\nname = "OpenDesign"\nenv_key = "SENV_OPEN_DESIGN_API_KEY"\n'
+        + '\n[mcp_servers.openviking]\nurl = "http://ov.example.com/mcp"\nbearer_token_env_var = "LNV_OPENVIKING_USER_API_KEY"\n'
+    )
+    cfg_path.write_text(enriched, encoding="utf-8")
+
+    reinstall = _install(tmp_home)
+    assert reinstall.returncode == 0, reinstall.stdout + reinstall.stderr
+    parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    assert parsed["model_provider"] == "senv-open-design"
+    assert parsed["web_search"] == "disabled"
+    assert "senv-open-design" in parsed["model_providers"]
+    assert "openviking" in parsed["mcp_servers"]
+
+    again = _install(tmp_home)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "unchanged" in again.stdout
