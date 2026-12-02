@@ -14,10 +14,11 @@ source "$_mod_dir/plugins.zsh"
 # oh-my-zsh lib toggle (ENABLE_OMZ=true)
 source "$_mod_dir/omz.zsh"
 
-# vi mode, misc, paths, lang, private
+# vi mode, misc, paths, lang, tls, private
 source "$_mod_dir/paths.zsh"
 source "$_mod_dir/vi-mode.zsh"
 source "$_mod_dir/misc.zsh"
+source "$_mod_dir/tls.zsh"
 source "$_mod_dir/lang.zsh"
 source "$_mod_dir/export.zsh"
 source "$_mod_dir/kube.zsh"
