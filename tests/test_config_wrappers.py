@@ -181,7 +181,7 @@ def test_generic_copy_inventory_is_complete() -> None:
 
 
 EXPECTED_SPECIALIZED_MODULE_NAMES = {
-    "agents", "antigravity", "opencode", "codex", "kimi-code", "logseq", "pi",
+    "agents", "antigravity", "opencode", "codex", "kimi-code", "logseq", "omp", "pi",
 }
 
 

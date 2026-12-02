@@ -7,6 +7,7 @@ config_deploy retains all ownership and apply authority.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -723,6 +724,60 @@ def _pi_web_search_factory():
     return produce
 
 
+def _omp_yaml_object(raw: bytes | None, *, label: str) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - project bootstrap requires PyYAML
+        raise ConfigDeployError("YAML producer requires PyYAML") from exc
+    try:
+        text = raw.decode("utf-8")
+        value = yaml.safe_load(text)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ConfigDeployError(f"{label} is malformed YAML") from exc
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigDeployError(f"{label} must contain a YAML mapping")
+    return value
+
+
+def omp_config_merge(
+    existing: Mapping[str, Any] | None,
+    managed: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Recursively overlay dotf-managed OMP config keys without clobbering local ones."""
+    result = copy.deepcopy(dict(existing or {}))
+    for key, value in managed.items():
+        current = result.get(key)
+        if isinstance(value, Mapping) and isinstance(current, Mapping):
+            result[key] = omp_config_merge(current, value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def _omp_factory():
+    def produce(context: ProducerContext) -> ProducedContent:
+        managed = _omp_yaml_object(context.source_files["."], label="OMP source config.yml")
+        actual_raw = context.actual_files.get(".")
+        actual = _omp_yaml_object(actual_raw, label="OMP target config.yml")
+        merged = omp_config_merge(actual or None, managed)
+        # Preserve original bytes when semantically equal so omp's 4-space YAML
+        # formatting does not trigger false drift against PyYAML's 2-space dump.
+        content: bytes | dict[str, Any] = (
+            actual_raw if actual_raw is not None and merged == actual else merged
+        )
+        return ProducedContent(
+            content,
+            format="yaml",
+            reconcile_owned=actual_raw is not None,
+        )
+
+    return produce
+
+
 def _antigravity_factory(home: Path):
     """Expand the `@HOME@` placeholder Antigravity's skills.json requires absolute.
 
@@ -772,6 +827,8 @@ def producer_for(
         return _codex_factory(repo, home_path)
     if module_name == "opencode":
         return _opencode_factory(repo)
+    if module_name == "omp":
+        return _omp_factory()
     if module_name == "pi":
         return _pi_factory(repo)
     try:

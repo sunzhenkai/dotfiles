@@ -55,7 +55,7 @@ dotf pi -c
 | `web-search.json` | 经 `merge` 分别写入 `~/.config/pi/web-search.json`（有 `XDG_CONFIG_HOME` 时生效）与 `~/.pi/web-search.json`（无 `XDG_CONFIG_HOME` 时回退），强制托管 `toolNames.webSearch: "web_search_access"`，保留 `ssrf` / API key / `proxy` 等本机键；不写入 `~/.pi/agent/web-search.json` 以免与 `pi-web-search` 的专用模型配置冲突 |
 | `extensions/exit.ts` | 本地扩展：注册 `/exit` 命令退出 pi（`ctx.shutdown()`） |
 | `extensions/bash-summary.ts` | 本地扩展：为内置 `bash` 工具补充结构化 `description` 参数（委派原生 `createBashToolDefinition` 执行，保留 `ctx.cwd` 与输出 schema），由模型直接提供语义摘要 |
-| `extensions/compact-output.ts` | 本地扩展：极简输出渲染（`renderShell: "self"` + `renderCall`/`renderResult` 合并），默认 `quiet` 模式通过 `setHiddenThinkingLabel("")` 彻底隐藏 `Thinking...` 占位并折叠成功工具行，仅在工作指示器（`setWorkingMessage`）实时显示当前工具；失败附末 3 行，展开（`Ctrl+O`）附带完整命令与输出；支持 `/compact-output [quiet\|compact\|off\|status]` 在静默、单行摘要与原生输出间切换；问答工具直通原生渲染，不影响模型收到的输出 |
+| `extensions/compact-output.ts` | 本地扩展：极简输出渲染（`renderShell: "self"` + `renderCall`/`renderResult` 合并），默认 `compact` 模式为每次工具调用保留单行摘要（`bash` 短单行输出直接内联），保留默认思考占位；失败附末 5 行，展开（`Ctrl+O`）附带完整命令与输出；支持 `/compact-output [compact\|quiet\|off\|status]` 在单行摘要、静默（隐藏思考占位与成功工具行，仅工作指示器提示）与原生输出间切换；问答工具直通原生渲染，不影响模型收到的输出 |
 | `APPEND_SYSTEM.md` | 追加到 Pi 全局 system prompt 的交互约定（多步工具调用间简短汇报阶段进展、避免冗余 `cd <cwd> &&`、`bash` `description` 摘要风格） |
 | 其余文件 | 按源逐字同步 |
 

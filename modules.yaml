@@ -340,11 +340,22 @@ modules:
 
   - name: omp
     kind: binary
-    desc: oh-my-pi (omp) coding agent CLI
+    desc: oh-my-pi (omp) coding agent CLI + 配置
     group: agents
     install: true
     doctor: true
     bin: omp
+    config:
+      # config.yml 为运行时可变文件（omp 写回 modelRoles/theme/setupVersion/update 等），
+      # 走文件级 merge：递归覆盖仓库托管的展示与降噪键，其余本机键保留。
+      source: agents/vendors/omp/config.yml
+      target: ~/.omp/agent/config.yml
+      strategy: merge
+      writable: true
+      sensitive: true
+      target_mode: "0600"
+      preserve: []
+      exclude: []
 
   - name: omo
     kind: binary

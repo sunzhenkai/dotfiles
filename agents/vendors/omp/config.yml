@@ -1,0 +1,17 @@
+display:
+  toolActivity: concise
+  shellVisualization: false
+hideThinkingBlock: true
+startup:
+  quiet: true
+  changelogMode: hidden
+tui:
+  reactions: false
+  renderSvg: false
+  renderEmbeds: false
+  autoGraph: "off"
+  showLinkUrl: false
+recap:
+  enabled: false
+composer:
+  predictions: false

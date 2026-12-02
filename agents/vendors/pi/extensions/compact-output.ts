@@ -1,7 +1,8 @@
-// 极简输出渲染：默认 quiet 模式彻底隐藏思考占位（setHiddenThinkingLabel("")）与成功工具行，
-// 仅在工作指示器（setWorkingMessage）实时提示当前工具，失败时保留错误与末 3 行，展开（Ctrl+O）看完整详情。
+// 极简输出渲染：默认 compact 模式为每次工具调用保留单行摘要，保留 Pi 默认思考占位，
+// 失败时保留错误与末 5 行，展开（Ctrl+O）看完整详情；
+// 也支持 /compact-output quiet 切换到静默模式（隐藏思考占位与成功工具行，仅工作指示器提示）。
 // 只替换 renderResult / renderCall（并设 renderShell: "self"），不重注册工具、不影响模型上下文。
-// 支持 /compact-output [quiet|compact|off|status] 运行时切换；用户问答工具直通原生渲染。
+// 支持 /compact-output [compact|quiet|off|status] 运行时切换；用户问答工具直通原生渲染。
 // 下发位置：~/.pi/agent/extensions/compact-output.ts（dotf pi -c）
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
@@ -16,7 +17,7 @@ const LIST_TOOLS: Record<string, { unit: string; emptyLabel: string; emptyText: 
 };
 
 const PASSTHROUGH_TOOLS = new Set(["ask_user_question", "askUserQuestion", "AskUserQuestion"]);
-const FAILURE_TAIL_LINES = 3;
+const FAILURE_TAIL_LINES = 5;
 const MAX_LABEL_LEN = 72;
 const MAX_INLINE_RESULT_LEN = 48;
 const SLOW_MS = 1000;
@@ -47,7 +48,7 @@ const EMPTY_COMPONENT = {
 
 type OutputMode = "quiet" | "compact" | "off";
 
-let outputMode: OutputMode = "quiet";
+let outputMode: OutputMode = "compact";
 
 interface UiContext {
   hasUI?: boolean;
@@ -260,9 +261,23 @@ function summarizeBash(result: ToolResult, raw: string, isError: boolean): Summa
   const ok = !isError && (exitCode === undefined || exitCode === 0);
   const failedExit = exitCode === undefined ? "失败" : `exit ${exitCode}`;
   const fullPath = result.details?.fullOutputPath;
+  let headline: string;
+  if (!ok) {
+    headline = failedExit;
+  } else {
+    const count = lineCount(body);
+    if (count === 0) {
+      headline = "无输出";
+    } else if (count === 1) {
+      const first = singleLine(firstNonEmptyLine(body), MAX_INLINE_RESULT_LEN + 1);
+      headline = first.length <= MAX_INLINE_RESULT_LEN ? first : "1 行";
+    } else {
+      headline = `${count} 行`;
+    }
+  }
   return {
     ok,
-    headline: ok ? (body ? `${lineCount(body)} 行` : "无输出") : failedExit,
+    headline,
     body,
     notice: fullPath ? `全文: ${fullPath}` : undefined,
   };
@@ -393,11 +408,11 @@ export default function (pi: ExtensionAPI) {
 
   function applyUiPreferences(ctx: UiContext | undefined) {
     if (!ctx?.hasUI) return;
-    if (outputMode === "off") {
+    if (outputMode === "quiet") {
+      ctx.ui?.setHiddenThinkingLabel?.("");
+    } else {
       ctx.ui?.setHiddenThinkingLabel?.();
       ctx.ui?.setWorkingMessage?.();
-    } else {
-      ctx.ui?.setHiddenThinkingLabel?.("");
     }
   }
 

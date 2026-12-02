@@ -180,6 +180,8 @@ def test_compact_output_extension_only_replaces_renderers() -> None:
     assert "renderCall" in source
     assert "renderResult" in source
     assert 'registerCommand("compact-output"' in source
+    assert 'let outputMode: OutputMode = "compact";' in source
+    assert "const FAILURE_TAIL_LINES = 5;" in source
     assert "LEADING_CD" not in source
     assert "compactDirLabel" not in source
     for symbol in (
