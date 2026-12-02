@@ -351,6 +351,40 @@ def _snapshot_path(path: Path, *, ignored: tuple[str, ...] = ()) -> _PathSnapsho
     return _PathSnapshot(digest.hexdigest())
 
 
+def _snapshot_state_guard(state_dir: Path, manifest_path: Path, lock_path: Path) -> _PathSnapshot:
+    """Audit config state files and top-level state entries without descending into backups/caches."""
+    digest = hashlib.sha256(b"state-guard-v1\0")
+    digest.update(_snapshot_path(manifest_path).digest.encode("ascii") + b"\0")
+    digest.update(_snapshot_path(lock_path).digest.encode("ascii") + b"\0")
+    try:
+        dir_stat = state_dir.lstat()
+    except FileNotFoundError:
+        digest.update(b"state-dir\0missing\0")
+        return _PathSnapshot(digest.hexdigest())
+    digest.update(
+        (
+            f"state-dir\0{stat.S_IFMT(dir_stat.st_mode)}\0{stat.S_IMODE(dir_stat.st_mode)}\0"
+            f"{dir_stat.st_dev}\0{dir_stat.st_ino}\0{dir_stat.st_size}\0{dir_stat.st_mtime_ns}\0"
+        ).encode()
+    )
+    if stat.S_ISDIR(dir_stat.st_mode):
+        for name in sorted(os.listdir(state_dir)):
+            child = state_dir / name
+            try:
+                item = child.lstat()
+            except FileNotFoundError:
+                digest.update(name.encode("utf-8", errors="surrogateescape") + b"\0missing\0")
+                continue
+            digest.update(
+                name.encode("utf-8", errors="surrogateescape")
+                + (
+                    f"\0{stat.S_IFMT(item.st_mode)}\0{stat.S_IMODE(item.st_mode)}\0"
+                    f"{item.st_dev}\0{item.st_ino}\0{item.st_size}\0{item.st_mtime_ns}\0"
+                ).encode()
+            )
+    return _PathSnapshot(digest.hexdigest())
+
+
 def _owned_relatives(declaration: ConfigDeclaration, manifest: ManagedManifest) -> tuple[str, ...]:
     found: list[str] = []
     for item in manifest.items:
@@ -733,7 +767,7 @@ def _producer_expected(
     source_files: Mapping[str, tuple[bytes, os.stat_result]],
     actual_files: Mapping[str, bytes],
     producer: ContentProducer,
-    state_manifest_path: Path,
+    state_paths: tuple[Path, Path, Path],
     home: Path,
     audit_relatives: tuple[str, ...],
 ) -> list[_ExpectedFile]:
@@ -750,7 +784,7 @@ def _producer_expected(
     before = (
         _snapshot_path(declaration.source),
         target_snapshot(),
-        _snapshot_path(state_manifest_path),
+        _snapshot_state_guard(*state_paths),
     )
     context = ProducerContext(
         owner=declaration.owner,
@@ -824,7 +858,7 @@ def _producer_expected(
     after = (
         _snapshot_path(declaration.source),
         target_snapshot(),
-        _snapshot_path(state_manifest_path),
+        _snapshot_state_guard(*state_paths),
     )
     if before != after:
         error = UnsafeConfigHandlerError(
@@ -962,7 +996,7 @@ def _expected_files(
     repo_root: Path,
     home: Path,
     producer: ContentProducer | None,
-    manifest_path: Path,
+    state_paths: tuple[Path, Path, Path],
     legacy_directory_links: tuple[str, ...] = (),
     owned_relatives: tuple[str, ...] = (),
 ) -> tuple[list[_ExpectedFile], str, bool]:
@@ -1012,7 +1046,7 @@ def _expected_files(
                 ignored=ignored,
             ),
             producer,
-            manifest_path,
+            state_paths,
             home,
             relatives,
         )
@@ -1116,7 +1150,7 @@ def compile_config_plan(
     if declaration is None:
         declaration = declaration_from_registry(module, repo_root=repo, home=home_path)
     state = _state_home(home_path, state_home)
-    state_dir, manifest_path, _lock_path = _manifest_paths(home_path, state)
+    state_dir, manifest_path, lock_path = _manifest_paths(home_path, state)
     manifest, manifest_digest = _read_manifest(home_path, state)
     assert_no_symlinks(home_path, declaration.target, allow_leaf_symlink=True)
     legacy_directory_links = _exact_nested_directory_links(
@@ -1127,7 +1161,7 @@ def compile_config_plan(
         repo,
         home_path,
         producer,
-        state_dir,
+        (state_dir, manifest_path, lock_path),
         legacy_directory_links,
         _owned_relatives(declaration, manifest),
     )

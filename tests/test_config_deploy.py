@@ -884,3 +884,65 @@ def test_deconfig_removes_unmodified_merge_target(tmp_path: Path) -> None:
     assert result.status == "changed"
     assert not target.exists()
     assert _manifest(state)["items"] == []
+
+
+def test_producer_state_guard_does_not_recurse_into_backups_or_caches(tmp_path: Path) -> None:
+    repo, home, state = _roots(tmp_path)
+    source = repo / "template.json"
+    source.write_text('{"managed": true}\n', encoding="utf-8")
+    target = home / ".config" / "tool" / "config.json"
+    module = _module(source, target, strategy="merge", target_mode="0644")
+
+    backups_dir = state / "dotf" / "backups" / "old"
+    checkouts_dir = state / "dotf" / "third-party-checkouts" / "repo"
+    backups_dir.mkdir(parents=True)
+    checkouts_dir.mkdir(parents=True)
+    unreadable_bak = backups_dir / "secret.bak"
+    unreadable_cache = checkouts_dir / "blob"
+    unreadable_bak.write_bytes(b"backup")
+    unreadable_cache.write_bytes(b"cache")
+    unreadable_bak.chmod(0o000)
+    unreadable_cache.chmod(0o000)
+    try:
+        plan = compile_config_plan(
+            module,
+            repo_root=repo,
+            home=home,
+            state_home=state,
+            producer=lambda ctx: ProducedContent(ctx.source_files["."], format="json"),
+        )
+        assert plan.status == "changed"
+    finally:
+        unreadable_bak.chmod(0o600)
+        unreadable_cache.chmod(0o600)
+
+
+def test_producer_direct_manifest_or_state_write_raises_unsafe(tmp_path: Path) -> None:
+    repo, home, state = _roots(tmp_path)
+    source = repo / "template.json"
+    source.write_text('{"managed": true}\n', encoding="utf-8")
+    target = home / ".config" / "tool" / "config.json"
+    module = _module(source, target, strategy="merge", target_mode="0644")
+
+    def write_manifest(_ctx):
+        state_dir = state / "dotf"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "config-manifest.json").write_text("{}", encoding="utf-8")
+        return b"{}\n"
+
+    with pytest.raises(UnsafeConfigHandlerError, match="direct"):
+        compile_config_plan(
+            module, repo_root=repo, home=home, state_home=state, producer=write_manifest
+        )
+    (state / "dotf" / "config-manifest.json").unlink()
+
+    def write_top_level(_ctx):
+        state_dir = state / "dotf"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "rogue-entry").write_text("x", encoding="utf-8")
+        return b"{}\n"
+
+    with pytest.raises(UnsafeConfigHandlerError, match="direct"):
+        compile_config_plan(
+            module, repo_root=repo, home=home, state_home=state, producer=write_top_level
+        )

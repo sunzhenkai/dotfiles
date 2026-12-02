@@ -417,3 +417,42 @@ def test_main_env_takeover_backup_end_to_end(
     assert any(b.is_file() and "foreign local file" in b.read_text(encoding="utf-8") for b in backups)
     manifest = json.loads((state / "dotf" / "config-manifest.json").read_text(encoding="utf-8"))
     assert {i["owner"] for i in manifest["items"]} == {f"config:{module['name']}"}
+
+
+def test_main_compiles_plan_once_per_declaration_when_unchanged_or_explicit_takeover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """无冲突或显式 DOTF_TAKEOVER 时，每个声明只编译一次 plan（不经 deploy_config 二次编译）。"""
+    repo = Path(__file__).resolve().parent.parent
+    home = tmp_path / "home"
+    state = home / ".state"
+    home.mkdir()
+    monkeypatch.setattr(config_handler, "_interactive_tty", lambda: None)
+
+    from dotf_core import config_deploy
+
+    calls = 0
+    real_compile = config_deploy.compile_config_plan
+
+    def spy_compile(*args: Any, **kwargs: Any):
+        nonlocal calls
+        calls += 1
+        return real_compile(*args, **kwargs)
+
+    monkeypatch.setattr(config_handler, "compile_config_plan", spy_compile)
+    monkeypatch.setattr(config_deploy, "compile_config_plan", spy_compile)
+    monkeypatch.setenv(config_handler.ON_TAKEOVER_ENV, "backup")
+
+    argv = ["pi", "--repo-root", str(repo), "--home", str(home), "--state-home", str(state)]
+    assert config_handler.main(argv + ["--run-id", "pi-1"]) == 0
+    assert capsys.readouterr().out.strip() == "changed"
+    # 3 declarations in pi (main + 2 extra_configs): decl 0 compiles once (applied directly),
+    # decl 1 & 2 recompile once after manifest_dirty -> 3 (initial) + 2 (dirty recompile) = 5.
+    assert calls == 5
+
+    # Second run is unchanged: each declaration compiles strictly once (3 total).
+    calls = 0
+    monkeypatch.delenv(config_handler.ON_TAKEOVER_ENV, raising=False)
+    assert config_handler.main(argv + ["--run-id", "pi-2"]) == 0
+    assert capsys.readouterr().out.strip() == "unchanged"
+    assert calls == 3

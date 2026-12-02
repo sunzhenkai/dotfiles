@@ -15,6 +15,7 @@ from .config_deploy import (
     OnConflict,
     OnTakeover,
     _load_registry_module,
+    apply_config_plan,
     compile_config_plan,
     declarations_from_registry,
     deploy_config,
@@ -191,24 +192,52 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         on_conflict = _on_conflict_from_env()
-        plans = compile_plans("skip")
-        on_takeover = _decide_takeover_many(
-            plans, compile_backups=lambda: compile_plans("backup")
-        )
-        results = [
-            deploy_config(
-                module,
-                repo_root=repo,
-                home=args.home,
-                state_home=args.state_home,
-                producer=producer,
-                run_id=args.run_id,
-                on_takeover=on_takeover,
-                on_conflict=on_conflict,
-                declaration=declaration,
+        explicit_takeover = _on_takeover_from_env()
+        if explicit_takeover is not None:
+            on_takeover = explicit_takeover
+            plans = compile_plans(on_takeover)
+        else:
+            plans = compile_plans("skip")
+            backup_plans_cache: list[ConfigPlan] | None = None
+
+            def compile_backups_once() -> list[ConfigPlan]:
+                nonlocal backup_plans_cache
+                if backup_plans_cache is None:
+                    backup_plans_cache = compile_plans("backup")
+                return backup_plans_cache
+
+            on_takeover = _decide_takeover_many(
+                plans, compile_backups=compile_backups_once
             )
-            for declaration, producer in entries
-        ]
+            if on_takeover == "backup":
+                plans = compile_backups_once()
+
+        results: list[ConfigApplyResult] = []
+        manifest_dirty = False
+        for (declaration, producer), plan in zip(entries, plans):
+            if not manifest_dirty:
+                res = apply_config_plan(
+                    plan,
+                    repo_root=repo,
+                    home=args.home,
+                    state_home=args.state_home,
+                    run_id=args.run_id,
+                )
+                if plan.status != "unchanged":
+                    manifest_dirty = True
+            else:
+                res = deploy_config(
+                    module,
+                    repo_root=repo,
+                    home=args.home,
+                    state_home=args.state_home,
+                    producer=producer,
+                    run_id=args.run_id,
+                    on_takeover=on_takeover,
+                    on_conflict=on_conflict,
+                    declaration=declaration,
+                )
+            results.append(res)
     except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
         print(f"config deploy failed: {exc}", file=sys.stderr)
         return 1
