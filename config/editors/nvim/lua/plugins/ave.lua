@@ -1,5 +1,5 @@
 -- 本机有源码检出就用它（改插件即时生效），没有就从 GitHub 拉
-local local_dir = vim.fn.expand("~/code/repos/gh/wii/ave")
+local local_dir = vim.fn.expand("~/code/repos/github/sunzhenkai/ave.nvim")
 
 return {
   {
