@@ -59,10 +59,6 @@ require("lazy").setup({
     notify = false, -- notify on update
     frequency = 86400, -- 每天检查一次（默认3600秒），减少后台 CPU
   }, -- automatically check for plugin updates
-  checker = {
-    enabled = true, -- check for plugin updates periodically
-    notify = true, -- notify on update
-  }, -- automatically check for plugin updates
   performance = {
     rtp = {
       -- disable some rtp plugins

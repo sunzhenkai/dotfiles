@@ -91,6 +91,10 @@ DAP(Debug Adapter Protocol) 是一个用于调试程序的协议，允许调试�
 
 除此之外的其他字段，自己配置的会覆盖默认配置.
 
+## 本机环境变量（`~/.envrc`）
+
+- `AVE_BYPASS_PERMISSIONS=1`：`ave.nvim` 启动 `claude` / `codex` 时附加免确认与关沙箱参数，默认关闭，仅建议在信任机器启用。
+
 # 检查
 
 ```shell
