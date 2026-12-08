@@ -40,7 +40,7 @@ from dotf_core.schemas import (  # noqa: E402
     validate_managed_manifest,
 )
 from ensure_pyyaml import ensure_yaml  # noqa: E402
-from layouts import layout_for_target  # noqa: E402
+from layouts import layout_for_target, owner_prefixes  # noqa: E402
 
 yaml = ensure_yaml()
 
@@ -255,6 +255,52 @@ def manifest_path(home: Path | None = None, state_home: Path | None = None) -> P
 
 def lock_path(home: Path | None = None, state_home: Path | None = None) -> Path:
     return manifest_path(home, state_home).with_name(AGENTS_LOCK_NAME)
+
+
+INSTRUCTIONS_OWNER_PREFIX = "agents:instructions"
+
+
+def prune_retired_manifest_owners(
+    *, home: Path | None = None, state_home: Path | None = None
+) -> tuple[int, tuple[str, ...]]:
+    """Drop manifest rows of retired layouts whose targets are gone (e.g. kiro).
+
+    A retired layout never runs again, so its rows would otherwise keep the
+    manifest referencing missing targets (doctor warns) forever. Existing
+    targets are kept: they are still owned files, and dropping the row would
+    orphan them without deleting anything.
+    """
+    base_home = (home or Path.home()).expanduser().absolute()
+    state = _state_home(base_home, state_home)
+    valid = (INSTRUCTIONS_OWNER_PREFIX,) + owner_prefixes()
+    with AgentManifestLock(base_home, state):
+        snapshot = _read_manifest(base_home, state)
+        if snapshot.status != "ok":
+            return 0, ()
+        retired = tuple(
+            item
+            for item in snapshot.manifest.items
+            if item.owner.startswith("agents:")
+            and not any(item.owner.startswith(prefix) for prefix in valid)
+            and not Path(item.target).exists()
+        )
+        if not retired:
+            return 0, ()
+        retired_targets = {item.target for item in retired}
+        remaining = tuple(
+            item for item in snapshot.manifest.items if item.target not in retired_targets
+        )
+        _write_manifest(
+            base_home,
+            state,
+            ManagedManifest(
+                schema_version=MANIFEST_SCHEMA_VERSION,
+                kind="managed-manifest",
+                generated_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                items=remaining,
+            ),
+        )
+        return len(retired), tuple(sorted(retired_targets))
 
 
 def _boundary(home: Path, path: Path) -> Path:

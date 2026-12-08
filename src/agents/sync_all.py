@@ -305,7 +305,24 @@ def run_sync(
         results.append(res)
         if res.rc != 0:
             print(f"error: agents sync 阶段失败: {stage}（exit={res.rc}）", file=sys.stderr, flush=True)
+    if not dry_run:
+        _prune_retired_layouts()
     return results
+
+
+def _prune_retired_layouts() -> None:
+    from managed_runtime import AgentRuntimeError, prune_retired_manifest_owners
+
+    try:
+        count, targets = prune_retired_manifest_owners()
+    except (AgentRuntimeError, OSError) as exc:
+        print(f"warn: 退役 layout 清单清理跳过: {exc}", file=sys.stderr, flush=True)
+        return
+    if not count:
+        return
+    print(f"==> 清理退役 layout 清单项 ({count})", flush=True)
+    for target in targets:
+        print(f"  - {target}", flush=True)
 
 
 def format_failure_summary(results: Sequence[StageResult]) -> tuple[int, str, list[str]]:

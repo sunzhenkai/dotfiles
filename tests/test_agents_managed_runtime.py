@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "agents"))
 
-from managed_runtime import AGENTS_MANIFEST_NAME  # noqa: E402
+from managed_runtime import AGENTS_MANIFEST_NAME, prune_retired_manifest_owners  # noqa: E402
 
 from conftest import write_skills_catalog  # noqa: E402
 
@@ -108,6 +108,38 @@ def test_manifest_permissions_records_and_idempotence(tmp_path: Path) -> None:
     assert "done claude skills: changed=0" in second.stdout
     assert manifest.stat().st_mtime_ns == before
     assert target.stat().st_mtime_ns == target_before
+
+
+def test_retired_layout_rows_are_pruned_only_when_targets_are_gone(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    assert _run(repo, home).returncode == 0
+    manifest = _manifest(home)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    template = dict(data["items"][0])
+    missing_target = home / ".kiro" / "skills" / "agent-roster" / "SKILL.md"
+    kept_target = home / ".kiro" / "skills" / "agent-roster" / "scripts" / "delegate.py"
+    kept_target.parent.mkdir(parents=True)
+    kept_target.write_text("#!/bin/sh\n", encoding="utf-8")
+    data["items"].append(
+        {**template, "owner": "agents:kiro-third-party:agent-roster", "target": str(missing_target)}
+    )
+    data["items"].append(
+        {**template, "owner": "agents:kiro-third-party:agent-roster", "target": str(kept_target)}
+    )
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    os.chmod(manifest, 0o600)
+
+    state = home / ".state"
+    count, targets = prune_retired_manifest_owners(home=home, state_home=state)
+    assert count == 1
+    assert targets == (str(missing_target),)
+    remaining = {item["target"] for item in json.loads(manifest.read_text(encoding="utf-8"))["items"]}
+    assert remaining == {item["target"] for item in data["items"]} - {str(missing_target)}
+    assert str(kept_target) in remaining
+    assert manifest.stat().st_mode & 0o777 == 0o600
+    assert prune_retired_manifest_owners(home=home, state_home=state) == (0, ())
 
 
 def test_dry_run_is_side_effect_free(tmp_path: Path) -> None:

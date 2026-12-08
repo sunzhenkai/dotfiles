@@ -67,6 +67,14 @@ def owner_prefix(layout: SkillLayout, source: Source) -> str:
     return f"agents:{layout.owner_infix}{_SOURCE_STEM[source]}:"
 
 
+SOURCES: tuple[Source, ...] = ("first-party", "third-party", "openspec")
+
+
+def owner_prefixes() -> tuple[str, ...]:
+    """Owner prefixes of the live layouts; manifest rows outside them are retired."""
+    return tuple(owner_prefix(layout, source) for layout in LAYOUTS for source in SOURCES)
+
+
 def identity_prefix(layout: SkillLayout, base: str) -> str:
     return base + layout.identity_suffix
 
