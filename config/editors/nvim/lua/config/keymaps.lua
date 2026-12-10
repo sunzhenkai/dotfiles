@@ -124,3 +124,9 @@ local grep_no_test_exclude = {
 keymap.set("n", "<leader>sE", LazyVim.pick("live_grep", { file_ignore_patterns = grep_no_test_exclude }), {
 	desc = "Grep (Root Dir, no test files)",
 })
+
+-- 切换当前窗口自动折行（wrap / nowrap）
+keymap.set("n", "<leader>cw", function()
+	vim.wo.wrap = not vim.wo.wrap
+	vim.notify(vim.wo.wrap and "wrap enabled" or "wrap disabled", vim.log.levels.INFO)
+end, { desc = "Toggle line wrap" })
