@@ -182,3 +182,125 @@ def test_git_failure_names_the_command_and_git_diagnostic(tmp_path: Path) -> Non
         match=r"git fetch failed \(exit 128: fatal: could not resolve host",
     ):
         third_party._git(["git", "fetch", "origin"], cwd=tmp_path, run=failing)
+
+
+def test_fetch_uses_depth1_without_partial_filter(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def recording_run(*args, **kwargs):
+        calls.append(args[0])
+        return subprocess.run(*args, **kwargs)
+
+    upstream = _upstream(tmp_path)
+    lock = _lock(upstream, "alpha")
+    cache = tmp_path / "cache"
+    third_party.resolve_locked_skills(lock, run=recording_run, cache=cache)
+
+    fetch_calls = [argv for argv in calls if len(argv) > 1 and argv[1] == "fetch"]
+    assert len(fetch_calls) == 1
+    assert "--depth=1" in fetch_calls[0]
+    assert "--filter=blob:none" not in fetch_calls[0]
+    entry = next(iter(cache.iterdir()))
+    assert (entry / ".git" / third_party.SOURCE_MARKER).read_text(encoding="utf-8").strip() == str(upstream)
+
+
+def test_incremental_fetch_reuses_same_source_seed(tmp_path: Path) -> None:
+    upstream = _upstream(tmp_path)
+    cache = tmp_path / "cache"
+    lock1 = _lock(upstream, "alpha")
+    rev1 = lock1.skills[0].revision
+    third_party.resolve_locked_skills(lock1, cache=cache)
+
+    (upstream / "skills" / "alpha" / "SKILL.md").write_text("# alpha v2\n", encoding="utf-8")
+    _git(upstream, "add", "-A")
+    _git(upstream, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "v2")
+    lock2 = _lock(upstream, "alpha")
+
+    calls: list[list[str]] = []
+
+    def recording_run(*args, **kwargs):
+        calls.append(args[0])
+        return subprocess.run(*args, **kwargs)
+
+    resolved = third_party.resolve_locked_skills(lock2, run=recording_run, cache=cache)
+    assert (resolved["alpha"] / "SKILL.md").read_text(encoding="utf-8") == "# alpha v2\n"
+    assert not any(len(argv) > 1 and argv[1] == "init" for argv in calls)
+    assert any(
+        argv[:3] == ["git", "update-ref", third_party.SEED_REF] and argv[3] == rev1
+        for argv in calls
+    )
+    assert len([argv for argv in calls if len(argv) > 1 and argv[1] == "fetch"]) == 1
+
+
+def test_incremental_fetch_skips_legacy_partial_seed(tmp_path: Path) -> None:
+    upstream = _upstream(tmp_path)
+    cache = tmp_path / "cache"
+    lock1 = _lock(upstream, "alpha")
+    third_party.resolve_locked_skills(lock1, cache=cache)
+
+    entry1 = next(iter(cache.iterdir()))
+    with (entry1 / ".git" / "config").open("a", encoding="utf-8") as fh:
+        fh.write("\tpromisor = true\n\tpartialclonefilter = blob:none\n")
+
+    (upstream / "skills" / "alpha" / "SKILL.md").write_text("# alpha v2\n", encoding="utf-8")
+    _git(upstream, "add", "-A")
+    _git(upstream, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "v2")
+    lock2 = _lock(upstream, "alpha")
+
+    calls: list[list[str]] = []
+
+    def recording_run(*args, **kwargs):
+        calls.append(args[0])
+        return subprocess.run(*args, **kwargs)
+
+    resolved = third_party.resolve_locked_skills(lock2, run=recording_run, cache=cache)
+    assert (resolved["alpha"] / "SKILL.md").read_text(encoding="utf-8") == "# alpha v2\n"
+    assert any(len(argv) > 1 and argv[1] == "init" for argv in calls)
+
+
+def test_incremental_fetch_falls_back_when_seed_is_corrupted(tmp_path: Path) -> None:
+    upstream = _upstream(tmp_path)
+    cache = tmp_path / "cache"
+    lock1 = _lock(upstream, "alpha")
+    third_party.resolve_locked_skills(lock1, cache=cache)
+
+    entry1 = next(iter(cache.iterdir()))
+    shutil.rmtree(entry1 / ".git" / "objects")
+
+    (upstream / "skills" / "alpha" / "SKILL.md").write_text("# alpha v2\n", encoding="utf-8")
+    _git(upstream, "add", "-A")
+    _git(upstream, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "v2")
+    lock2 = _lock(upstream, "alpha")
+
+    resolved = third_party.resolve_locked_skills(lock2, cache=cache)
+    assert (resolved["alpha"] / "SKILL.md").read_text(encoding="utf-8") == "# alpha v2\n"
+
+
+def test_resolve_locked_skills_fetches_multiple_sources_concurrently(tmp_path: Path) -> None:
+    import threading
+
+    up1 = _upstream(tmp_path / "repo1")
+    up2 = _upstream(tmp_path / "repo2")
+    rev1 = _git(up1, "rev-parse", "HEAD")
+    rev2 = _git(up2, "rev-parse", "HEAD")
+    lock = third_party.ThirdPartyLock(
+        1,
+        "third-party-skills-lock",
+        (_locked(up1, rev1, "alpha"), _locked(up2, rev2, "beta")),
+        "d" * 64,
+    )
+
+    barrier = threading.Barrier(2, timeout=5)
+
+    def synchronized_run(*args, **kwargs):
+        argv = args[0]
+        if len(argv) > 1 and argv[1] == "fetch":
+            barrier.wait()
+        return subprocess.run(*args, **kwargs)
+
+    resolved = third_party.resolve_locked_skills(
+        lock, run=synchronized_run, cache=tmp_path / "cache"
+    )
+    assert list(resolved.keys()) == ["alpha", "beta"]
+    assert (resolved["alpha"] / "SKILL.md").read_text(encoding="utf-8") == "# alpha\n"
+    assert (resolved["beta"] / "SKILL.md").read_text(encoding="utf-8") == "# beta\n"

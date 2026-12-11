@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,6 +42,10 @@ from managed_runtime import (
     skill_id_from_target,
 )
 from sync import inject_kiro_arguments
+from dotf_core.paths import dotf_state_dir
+
+OPENSPEC_CACHE_DIRNAME = "openspec-skills-cache"
+OPENSPEC_VERSION_TIMEOUT = 15
 
 
 class OpenSpecSkillsError(RuntimeError):
@@ -123,6 +130,106 @@ def generate_openspec_skills(destination: Path, *, openspec: Path) -> Path:
     if copied == 0:
         raise OpenSpecSkillsError("openspec init --tools cursor produced no openspec* skills")
     return skills
+
+
+def _openspec_cache_key(openspec: Path) -> Optional[str]:
+    """Compute a cache key from `openspec --version` and resolved binary stat."""
+    try:
+        completed = subprocess.run(
+            [str(openspec), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=OPENSPEC_VERSION_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    version = (completed.stdout or completed.stderr or "").strip()
+    if not version:
+        return None
+    try:
+        resolved = openspec.resolve()
+        st = resolved.stat()
+        sig = f"v1\0{version}\0{resolved}\0{st.st_mtime_ns}\0{st.st_size}"
+    except OSError:
+        sig = f"v1\0{version}\0{openspec}"
+    return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:32]
+
+
+def _is_valid_cached_skills(skills_dir: Path) -> bool:
+    """Verify cached OpenSpec skills directory is symlink-free and non-empty."""
+    try:
+        if skills_dir.is_symlink() or not skills_dir.is_dir():
+            return False
+        found = 0
+        for child in skills_dir.iterdir():
+            if child.is_symlink() or not child.is_dir():
+                return False
+            if child.name != "openspec" and not child.name.startswith("openspec-"):
+                return False
+            marker = child / "SKILL.md"
+            if marker.is_symlink() or not marker.is_file():
+                return False
+            for item in child.rglob("*"):
+                st = item.lstat()
+                if stat.S_ISLNK(st.st_mode):
+                    return False
+                if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                    return False
+            found += 1
+        return found > 0
+    except OSError:
+        return False
+
+
+def _resolve_cached_openspec_skills(
+    openspec: Path,
+    *,
+    home: Path,
+    generate=generate_openspec_skills,
+    cache_root: Optional[Path] = None,
+) -> Optional[Path]:
+    """Return cached OpenSpec skills dir, generating and atomically publishing on miss."""
+    key = _openspec_cache_key(openspec)
+    if key is None:
+        return None
+    root = cache_root if cache_root is not None else dotf_state_dir(home) / OPENSPEC_CACHE_DIRNAME
+    if root.is_symlink():
+        return None
+    entry = root / key
+    cached_skills = entry / "skills"
+    if not entry.is_symlink() and _is_valid_cached_skills(cached_skills):
+        return cached_skills
+
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if entry.is_symlink():
+            return None
+        if entry.exists():
+            shutil.rmtree(entry, ignore_errors=True)
+        temporary = Path(tempfile.mkdtemp(prefix=".gen-", dir=root))
+    except OSError:
+        return None
+    try:
+        staged = temporary / "entry"
+        staged.mkdir(mode=0o700)
+        generated = generate(staged, openspec=openspec)
+        if not _is_valid_cached_skills(generated):
+            return None
+        project_dir = staged / "project"
+        if project_dir.exists():
+            shutil.rmtree(project_dir, ignore_errors=True)
+        try:
+            os.replace(staged, entry)
+        except OSError:
+            if not entry.is_symlink() and _is_valid_cached_skills(cached_skills):
+                return cached_skills
+            return None
+        return cached_skills
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _destination_specs(
@@ -247,22 +354,32 @@ def install_openspec_skills(
         if dest_root is not None
         else _destination_specs(dest_roots)
     )
+    def _apply_all(source_root: Path) -> int:
+        rc = 0
+        for layout, destination in destinations:
+            step = _apply_generated(
+                root,
+                source_root,
+                destination=destination,
+                layout=layout,
+                dry_run=dry_run,
+                on_conflict=policy,
+                on_takeover=takeover,
+            )
+            rc = max(rc, step)
+        return rc
+
     try:
+        if generate is generate_openspec_skills and destinations:
+            cache_home = home_for_target(destinations[0][1])
+            cached_source = _resolve_cached_openspec_skills(
+                command, home=cache_home, generate=generate
+            )
+            if cached_source is not None:
+                return _apply_all(cached_source)
+
         with tempfile.TemporaryDirectory(prefix="dotf-openspec-") as temporary:
-            source_root = generate(Path(temporary), openspec=command)
-            rc = 0
-            for layout, destination in destinations:
-                step = _apply_generated(
-                    root,
-                    source_root,
-                    destination=destination,
-                    layout=layout,
-                    dry_run=dry_run,
-                    on_conflict=policy,
-                    on_takeover=takeover,
-                )
-                rc = max(rc, step)
-            return rc
+            return _apply_all(generate(Path(temporary), openspec=command))
     except (OpenSpecSkillsError, AgentRuntimeConflict, OSError, ValueError) as exc:
         print(f"error: openspec skills: {exc}", file=sys.stderr)
         return 1

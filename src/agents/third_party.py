@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -31,6 +32,9 @@ CACHE_DIRNAME = "third-party-checkouts"
 # fail the whole stage: retry `git fetch` with backoff before reporting.
 FETCH_ATTEMPTS = 3
 FETCH_RETRY_SECONDS = (1.0, 4.0)
+MAX_FETCH_WORKERS = 3
+SOURCE_MARKER = "dotf-source"
+SEED_REF = "refs/dotf/cached"
 DETAIL_LIMIT = 300
 
 
@@ -327,9 +331,111 @@ def _select(checkout: Path, items: Sequence[LockedSkill], *, run: Run) -> None:
 
 
 def _checkout(checkout: Path, revision: str, *, run: Run) -> None:
-    _git(["git", "checkout", "--quiet", "--detach", revision], cwd=checkout, run=run)
+    _git(["git", "checkout", "--quiet", "--force", "--detach", revision], cwd=checkout, run=run)
     if not _at_revision(checkout, revision, run=run):
         raise ThirdPartyLockError("checkout does not sit at the locked revision")
+
+
+def _write_source_marker(checkout: Path, source: str) -> None:
+    try:
+        (checkout / ".git" / SOURCE_MARKER).write_text(source + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _read_origin_url(git_dir: Path) -> str | None:
+    """Read the origin remote URL from marker or `.git/config` without spawning git."""
+    marker = git_dir / SOURCE_MARKER
+    try:
+        if marker.is_file() and not marker.is_symlink():
+            text = marker.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    except OSError:
+        pass
+    config = git_dir / "config"
+    try:
+        if not config.is_file() or config.is_symlink():
+            return None
+        in_origin = False
+        for raw_line in config.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_origin = line == '[remote "origin"]'
+                continue
+            if in_origin and "=" in line:
+                key, _, value = line.partition("=")
+                if key.strip().lower() == "url":
+                    return value.strip()
+    except OSError:
+        return None
+    return None
+
+
+def _is_partial_clone(git_dir: Path) -> bool:
+    """Detect legacy `--filter=blob:none` checkouts so promisor config is not propagated."""
+    pack_dir = git_dir / "objects" / "pack"
+    try:
+        if pack_dir.is_dir() and any(pack_dir.glob("*.promisor")):
+            return True
+        config = git_dir / "config"
+        if config.is_file() and not config.is_symlink():
+            text = config.read_text(encoding="utf-8", errors="replace")
+            if "promisor" in text or "partialclonefilter" in text:
+                return True
+    except OSError:
+        return True
+    return False
+
+
+def _read_detached_head(git_dir: Path) -> str | None:
+    head = git_dir / "HEAD"
+    try:
+        if not head.is_file() or head.is_symlink():
+            return None
+        value = head.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value if REVISION.fullmatch(value) else None
+
+
+def _find_source_seed(root: Path, source: str, exclude: Path) -> tuple[Path, str] | None:
+    """Return `(checkout_dir, revision)` of the newest non-partial cached checkout for `source`."""
+    if not root.is_dir() or root.is_symlink():
+        return None
+    candidates: list[tuple[int, Path]] = []
+    try:
+        for child in root.iterdir():
+            if child == exclude or child.name.startswith("."):
+                continue
+            try:
+                st = child.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            candidates.append((st.st_mtime_ns, child))
+    except OSError:
+        return None
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, candidate in candidates:
+        git_dir = candidate / ".git"
+        try:
+            if git_dir.is_symlink() or not git_dir.is_dir():
+                continue
+        except OSError:
+            continue
+        if _read_origin_url(git_dir) != source:
+            continue
+        if _is_partial_clone(git_dir):
+            continue
+        seed_rev = _read_detached_head(git_dir)
+        if seed_rev:
+            return candidate, seed_rev
+    return None
 
 
 def _fetch_checkout(
@@ -340,19 +446,54 @@ def _fetch_checkout(
     *,
     run: Run,
 ) -> None:
-    """Materialize one repository revision, fetching only the locked paths' blobs."""
+    """Materialize one repository revision in a single shallow fetch with sparse checkout."""
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     _git(["git", "init", "--quiet"], cwd=destination, run=run)
     _git(["git", "remote", "add", "origin", source], cwd=destination, run=run)
     _git(["git", "sparse-checkout", "init", "--no-cone"], cwd=destination, run=run)
     _select(destination, items, run=run)
     _git(
-        ["git", "fetch", "--quiet", "--filter=blob:none", "--depth=1", "origin", revision],
+        ["git", "fetch", "--quiet", "--depth=1", "origin", revision],
         cwd=destination,
         run=run,
         attempts=FETCH_ATTEMPTS,
     )
     _checkout(destination, revision, run=run)
+    _write_source_marker(destination, source)
+
+
+def _fetch_checkout_incremental(
+    source: str,
+    revision: str,
+    items: Sequence[LockedSkill],
+    destination: Path,
+    seed_dir: Path,
+    seed_rev: str,
+    *,
+    run: Run,
+) -> None:
+    """Seed `.git` from an older same-source checkout so `git fetch` transfers only deltas."""
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    shutil.copytree(seed_dir / ".git", destination / ".git", symlinks=False)
+    stale_index = destination / ".git" / "index"
+    if stale_index.exists() or stale_index.is_symlink():
+        stale_index.unlink()
+    _git(["git", "remote", "set-url", "origin", source], cwd=destination, run=run)
+    _git(["git", "update-ref", SEED_REF, seed_rev], cwd=destination, run=run)
+    _git(["git", "sparse-checkout", "init", "--no-cone"], cwd=destination, run=run)
+    _select(destination, items, run=run)
+    _git(
+        ["git", "fetch", "--quiet", "--depth=1", "origin", revision],
+        cwd=destination,
+        run=run,
+        attempts=FETCH_ATTEMPTS,
+    )
+    _checkout(destination, revision, run=run)
+    try:
+        _git(["git", "update-ref", "-d", SEED_REF], cwd=destination, run=run)
+    except ThirdPartyLockError:
+        pass
+    _write_source_marker(destination, source)
 
 
 def _paths_materialized(checkout: Path, items: Sequence[LockedSkill]) -> bool:
@@ -393,9 +534,22 @@ def _obtain_checkout(
         shutil.rmtree(entry, ignore_errors=True)
     temporary = Path(tempfile.mkdtemp(prefix=".fetch-", dir=root))
     try:
-        _fetch_checkout(source, revision, items, temporary / "checkout", run=run)
+        staged = temporary / "checkout"
+        seed = _find_source_seed(root, source, entry)
+        fetched = False
+        if seed is not None:
+            seed_dir, seed_rev = seed
+            try:
+                _fetch_checkout_incremental(
+                    source, revision, items, staged, seed_dir, seed_rev, run=run
+                )
+                fetched = True
+            except (ThirdPartyLockError, OSError):
+                shutil.rmtree(staged, ignore_errors=True)
+        if not fetched:
+            _fetch_checkout(source, revision, items, staged, run=run)
         try:
-            os.replace(temporary / "checkout", entry)
+            os.replace(staged, entry)
         except OSError as exc:
             if not (entry.is_dir() and _at_revision(entry, revision, run=run)):
                 raise ThirdPartyLockError(f"{source}: cannot publish a checkout") from exc
@@ -428,6 +582,7 @@ def warm_checkout_cache(
         try:
             staged = temporary / "checkout"
             shutil.copytree(checkout, staged, symlinks=True)
+            _write_source_marker(staged, source)
             os.replace(staged, entry)
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -444,9 +599,41 @@ def resolve_locked_skills(
 ) -> dict[str, Path]:
     """Ensure every lock entry is cached and verified; return `{skill_id: verified_dir}`."""
     cache_root = _cache_root(cache)
+    groups = _grouped(lock.skills)
+    checkouts: dict[tuple[str, str], Path] = {}
+    misses: list[tuple[str, str, list[LockedSkill]]] = []
+    for source, revision, items in groups:
+        entry = _cache_entry(cache_root, source, revision)
+        if entry.is_dir() and not entry.is_symlink() and _paths_materialized(entry, items):
+            checkouts[(source, revision)] = entry
+        else:
+            misses.append((source, revision, items))
+
+    if len(misses) == 1:
+        source, revision, items = misses[0]
+        checkouts[(source, revision)] = _obtain_checkout(
+            source, revision, items, cache_root, run=run
+        )
+    elif len(misses) > 1:
+        if cache_root.is_symlink():
+            raise ThirdPartyLockError("checkout cache directory is a symlink")
+        cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        workers = min(MAX_FETCH_WORKERS, len(misses))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                (
+                    source,
+                    revision,
+                    pool.submit(_obtain_checkout, source, revision, items, cache_root, run=run),
+                )
+                for source, revision, items in misses
+            ]
+            for source, revision, future in futures:
+                checkouts[(source, revision)] = future.result()
+
     resolved: dict[str, Path] = {}
-    for source, revision, items in _grouped(lock.skills):
-        checkout = _obtain_checkout(source, revision, items, cache_root, run=run)
+    for source, revision, items in groups:
+        checkout = checkouts[(source, revision)]
         verified_licenses: set[tuple[str, str]] = set()
         for item in items:
             resolved[item.id] = verify_checkout(

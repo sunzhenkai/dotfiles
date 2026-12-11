@@ -222,3 +222,79 @@ def test_passthrough_keeps_allowed_tools(tmp_path: Path) -> None:
     assert b"allowed-tools: Bash(openspec:*)" in rendered
     kiro = openspec_skills.render_openspec_kiro_skill_bytes(path, "openspec-propose")
     assert kiro.decode("utf-8").rstrip().endswith("$ARGUMENTS")
+
+
+def _fake_openspec_cli(path: Path, version: str) -> Path:
+    path.write_text(f"#!/usr/bin/env sh\necho '{version}'\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_cached_openspec_skills_reuses_entry_for_same_version(tmp_path: Path) -> None:
+    openspec_skills = _load("openspec_skills")
+    cli = _fake_openspec_cli(tmp_path / "openspec", "2.3.0")
+    cache_root = tmp_path / "cache"
+    calls = 0
+
+    def counting_generate(destination: Path, *, openspec: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        return _fake_generate(destination, openspec=openspec)
+
+    first = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    second = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    assert first is not None and first == second
+    assert calls == 1
+    assert (second / "openspec-propose" / "SKILL.md").read_text(encoding="utf-8") == SKILL_BODY
+
+
+def test_cached_openspec_skills_invalidates_on_version_change(tmp_path: Path) -> None:
+    openspec_skills = _load("openspec_skills")
+    cli = _fake_openspec_cli(tmp_path / "openspec", "2.3.0")
+    cache_root = tmp_path / "cache"
+    calls = 0
+
+    def counting_generate(destination: Path, *, openspec: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        return _fake_generate(destination, openspec=openspec)
+
+    first = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    _fake_openspec_cli(cli, "2.4.0")
+    second = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    assert first is not None and second is not None and first != second
+    assert calls == 2
+
+
+def test_cached_openspec_skills_rebuilds_when_symlink_injected(tmp_path: Path) -> None:
+    openspec_skills = _load("openspec_skills")
+    cli = _fake_openspec_cli(tmp_path / "openspec", "2.3.0")
+    cache_root = tmp_path / "cache"
+    calls = 0
+
+    def counting_generate(destination: Path, *, openspec: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        return _fake_generate(destination, openspec=openspec)
+
+    first = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    assert first is not None
+    (first / "openspec-propose" / "evil").symlink_to("/etc/passwd")
+    assert not openspec_skills._is_valid_cached_skills(first)
+
+    rebuilt = openspec_skills._resolve_cached_openspec_skills(
+        cli, home=tmp_path, generate=counting_generate, cache_root=cache_root
+    )
+    assert rebuilt is not None
+    assert calls == 2
+    assert not (rebuilt / "openspec-propose" / "evil").exists()

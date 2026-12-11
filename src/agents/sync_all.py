@@ -7,6 +7,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -301,7 +302,11 @@ def run_sync(
     for index, (stage, banner, fn) in enumerate(stages, start=1):
         _progress(stage, index, total)
         print(banner, flush=True)
+        t0 = time.perf_counter()
         res = fn()
+        if verbose:
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            print(f"  elapsed {stage}: {elapsed_ms:.0f}ms", flush=True)
         results.append(res)
         if res.rc != 0:
             print(f"error: agents sync 阶段失败: {stage}（exit={res.rc}）", file=sys.stderr, flush=True)
