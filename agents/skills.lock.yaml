@@ -397,9 +397,9 @@ skills:
       evidence: https://github.com/mattpocock/skills/commit/fe3b143d813e0d9f0b22531e4e4c5f239745d643
   - id: senv-cli
     source: https://github.com/solo-kingdom/senv
-    revision: 22a148e07c50802bb91788f343e582ad544ec329
+    revision: 97a96573dd1da05df2134e1921eac00a6d2aefa3
     subdirectory: .agents/skills/senv-cli
-    content_hash: 2a8832fbe94843721b9e86a7897a8fb197808364d5b86625734b989659be3a5a
+    content_hash: 9e5224427f5982b644e06c377ebea7cc0d73d4297709d2020f9e116cdad84e59
     license:
       spdx: MIT
       file: LICENSE
@@ -408,7 +408,7 @@ skills:
       status: approved
       date: '2026-12-11'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
-      evidence: https://github.com/solo-kingdom/senv/commit/22a148e07c50802bb91788f343e582ad544ec329
+      evidence: https://github.com/solo-kingdom/senv/commit/97a96573dd1da05df2134e1921eac00a6d2aefa3
   - id: setup-matt-pocock-skills
     source: https://github.com/mattpocock/skills
     revision: de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e
