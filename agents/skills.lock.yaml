@@ -5,21 +5,21 @@ kind: third-party-skills-lock
 skills:
   - id: agent-roster
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/agent-roster
-    content_hash: 1b0f50c72101a4489092e44a6f57616c5be6773897d1e04f816e051a0cc205d0
+    content_hash: e1a5e39cecc5a715b1667acd76a2e3326f3910b1b203886a537676a6d0cd53be
     license:
       spdx: MIT
       file: LICENSE
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-08'
+      date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: anti-lazy
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/anti-lazy
     content_hash: 929a161a46b237ad26c9a9a874386b161db419e383b5a7c72d28472d2b993d27
     license:
@@ -33,21 +33,21 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: project-atlas
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/project-atlas
-    content_hash: 1318f0ec2408308929e1f11f721196281034650b0ffc2259ba6beda811c77117
+    content_hash: cebc8a8c542d6886877fed656e69e70a55d2909cc57958ece3ece6f7171440be
     license:
       spdx: MIT
       file: LICENSE
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-08'
+      date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: project-explore
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/project-explore
     content_hash: 870fe35dbdee9327adea2e66fe6303a80861d53185d171d43799a512bc412759
     license:
@@ -61,7 +61,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: commit-push
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/commit-push
     content_hash: 40fe6d8b7013069c4230af8453b554cf6fdf9ba2ae9987543feca5cceaeef5d1
     license:
@@ -75,7 +75,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: lark-cli
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/lark-cli
     content_hash: 80339715e959e42d267421b64837b91c1e2d95a25834a7dbb992a1a67cd392b3
     license:
@@ -89,7 +89,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: wiki-data
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/wiki-data
     content_hash: 69c1c4812bd965d45fe5085287992707f05cc70c14b2d6977dffe3de9eb9c760
     license:
@@ -103,7 +103,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/d1d3640714e1410915c4d2b206e0993c0ea14f15
   - id: pretty-ui
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/pretty-ui
     content_hash: bef817cb0604c334d983cb3ce88fa3f80b1b3f9e332a3264d92130b9d487df19
     license:
@@ -117,21 +117,21 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: project-init
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/project-init
-    content_hash: e2cb310c925a707035b2d3856b9de1d0c6f0359791b69acb2afafcb67cc6dbea
+    content_hash: 6af2597a715bb3c00569b240234d7e9fa4dfc32e8e0638335be0925233688130
     license:
       spdx: MIT
       file: LICENSE
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-08'
+      date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: repo-manager
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/repo-manager
     content_hash: e0eba78b636bd2ccee959cc92ee675e8edf43102f9a938cc2a634b0cfd7ecea4
     license:
@@ -145,7 +145,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: role-chat
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/role-chat
     content_hash: 27ae3cddd7ed051446a43dc85454a217f7f14b006216579f584b09adc37ed608
     license:
@@ -159,7 +159,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: service-manager
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/service-manager
     content_hash: e971b79323fed07afce28d822548bdc089962cde6d6da3b859d9105c6eb9a256
     license:
@@ -173,7 +173,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: session-wrap
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/session-wrap
     content_hash: eba262e68cb3749ee8d96cd223798c78922238c97f42f1a8258f1382e45e33ec
     license:
@@ -187,7 +187,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/d1d3640714e1410915c4d2b206e0993c0ea14f15
   - id: skill-upgrader
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/skill-upgrader
     content_hash: b459e0db486f2d55eeca90c24f1ca81ea1fdddcea99db15bf667cdb0d12f539c
     license:
@@ -201,7 +201,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: skills-store
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/skills-store
     content_hash: f82aee3343e4520f53418cca24ef3a239242fab7a80fd591849602dbc8e068a0
     license:
@@ -215,9 +215,9 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/3a741adb7e6896335b2f6c5a6abac4bcbebce472
   - id: taskrail
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/taskrail
-    content_hash: edb75dee86208322a42dc9a6831ced2768398f26a214cc33dfc434cf51cbf8c6
+    content_hash: 8e6786f1145dbe7310c67588d869b429928158c73387c9b2218d611bf1527184
     license:
       spdx: MIT
       file: LICENSE
@@ -226,24 +226,24 @@ skills:
       status: approved
       date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/d1d3640714e1410915c4d2b206e0993c0ea14f15
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: taskflow
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/taskflow
-    content_hash: 8b1682e361ffc5180138b08f656d6aa7c0a4661263e5f87a48d3479a69560ce3
+    content_hash: 6133f2241e938eb05f15839e7aed031b324a66ee710b4998597d4afc17ce4c90
     license:
       spdx: MIT
       file: LICENSE
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-08'
+      date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: trouble-grill
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/trouble-grill
     content_hash: a0cd2d4bf986a09d7817efe66805e3eb3f8bf1495841cbba3e15a1553a43051d
     license:
@@ -747,7 +747,7 @@ skills:
       evidence: https://github.com/sunzhenkai/ui-templates-skill/commit/c1696325ca11c227da0ba019514bc5e003a5aff9
   - id: ui-kit
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/ui-kit
     content_hash: a65ad4bee1219447534389d35d559d85fe7860b3ed3db05d6eba76b725752c3e
     license:
@@ -761,7 +761,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: visualize
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/visualize
     content_hash: 66a828f8be8696fb97620c9b07e66df86566f72f36c8c870ccb6c4c97828214c
     license:
@@ -789,21 +789,21 @@ skills:
       evidence: https://github.com/tt-a1i/archify/commit/0c968f643e96cba83a6e60c7d36a3235b8e1157f
   - id: agent-docs
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/agent-docs
-    content_hash: b4c46e6137eef7eb8dfdc807a8e820adabb1a96383c06c3eaeecbe780647aaf9
+    content_hash: 7830b7055ca62edb539afc0a5d83b9520c9a00f1774fd4172a6927acd643d2a4
     license:
       spdx: MIT
       file: LICENSE
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-08'
+      date: '2026-12-11'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
-      evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
+      evidence: https://github.com/sunzhenkai/solo-skills/commit/039bff7be87692778feb67aa937d702d26867d47
   - id: project-patterns
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/project-patterns
     content_hash: 7e8fca3c32718ed1a5f6997024f288af0798484c6ddfde0a0ffb5fd483c5a8d0
     license:
@@ -817,7 +817,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: role-review
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/role-review
     content_hash: 7e61674af487355342c4a1c31b549d704de8f3830105b9bb63cf7e181e85481d
     license:
@@ -831,7 +831,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: way2better
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/way2better
     content_hash: ca286b1906ac6fa5a81097e00c1cc7d39598b79a8518bb258a5d4552138fa17c
     license:
@@ -845,7 +845,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: way2cr
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/way2cr
     content_hash: 9e9c6ce6aef75d4f715a9f2ac4b627666c82d01cfcc19bef5b893bf1fb6b9b37
     license:
@@ -859,7 +859,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: way2fix
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/way2fix
     content_hash: 84601b741f6d40c335b3b034634800980e6a3e25f6aba5b4f4defbf081f6d2e0
     license:
@@ -873,7 +873,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/d1d3640714e1410915c4d2b206e0993c0ea14f15
   - id: way2ship
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/way2ship
     content_hash: d89baa0508623f94efb2bc903457de88e7d67eceaf20ff6ddc30209143c786c5
     license:
@@ -887,7 +887,7 @@ skills:
       evidence: https://github.com/sunzhenkai/solo-skills/commit/1546994eeeda115ae817659720e76c1e59c62cbf
   - id: flow-atlas
     source: https://github.com/sunzhenkai/solo-skills
-    revision: d1d3640714e1410915c4d2b206e0993c0ea14f15
+    revision: 039bff7be87692778feb67aa937d702d26867d47
     subdirectory: skills/flow-atlas
     content_hash: d4c137bfa70db53c1abcfff957e582aeb797976be217776e30098599cc59979b
     license:
