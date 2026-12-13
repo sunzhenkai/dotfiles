@@ -420,7 +420,7 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-12-13'
+      date: '2026-12-12'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
       evidence: https://github.com/mattpocock/skills/commit/8497ce434abe59d36dc159ef47d46b4f84912c4f
   - id: show-me
@@ -462,7 +462,7 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-12-13'
+      date: '2026-12-12'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
       evidence: https://github.com/mattpocock/skills/commit/8497ce434abe59d36dc159ef47d46b4f84912c4f
   - id: to-questionnaire
@@ -532,7 +532,7 @@ skills:
       hash: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
     audit:
       status: approved
-      date: '2026-12-13'
+      date: '2026-12-12'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
       evidence: https://github.com/mattpocock/skills/commit/8497ce434abe59d36dc159ef47d46b4f84912c4f
   - id: wizard
@@ -784,7 +784,7 @@ skills:
       hash: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
     audit:
       status: approved
-      date: '2026-12-13'
+      date: '2026-12-12'
       tool: '~/.agents/skills/skills-store/scripts/audit-skill.sh'
       evidence: https://github.com/tt-a1i/archify/commit/e49d268e89f10970039b2e14975a2da39720fa73
   - id: agent-docs
@@ -896,6 +896,6 @@ skills:
       hash: ded16afe54acf09ce96aaa211dc49f912a5d826a97edab6c83830ce5d9940c0e
     audit:
       status: approved
-      date: '2026-12-13'
+      date: '2026-12-12'
       tool: 'skills/skills-store/scripts/audit-skill.sh (source checkout)'
       evidence: https://github.com/sunzhenkai/solo-skills/commit/2521894d7c9de103d449073531bf1a7195acded2
