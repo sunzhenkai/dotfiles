@@ -1,10 +1,10 @@
 # AI Git Agent — 通过 Agent CLI 辅助 Git 工作流
-# 默认使用 opencode，可通过环境变量 AI_GIT_AGENT 切换（opencode / codex / cursor-agent）
+# 默认使用 opencode，可通过环境变量 AI_GIT_AGENT 切换（opencode / codex / grok）
 #
 # 性能相关：
 #   AI_GIT_DIFF_MAX_BYTES  注入 prompt 的 diff 上限（默认 24000），大改动时截断以降低延迟
 #   AI_GIT_LOG_COUNT       参考的近期 commit 条数（默认 5）
-#   AI_GIT_MODEL            可选，覆盖模型（opencode: provider/model；codex/cursor-agent 同各自 -m）
+#   AI_GIT_MODEL            可选，覆盖模型（opencode: provider/model；codex/grok 同各自 -m）
 
 : "${AI_GIT_AGENT:=opencode}"
 : "${AI_GIT_DIFF_MAX_BYTES:=24000}"
@@ -281,17 +281,17 @@ _ai_git_invoke_text() {
       fi
       rm -f "$outfile"
       ;;
-    cursor-agent)
-      command -v cursor-agent >/dev/null || {
-        echo "Error: cursor-agent 未安装" >&2
+    grok|cursor-agent)
+      command -v grok >/dev/null || {
+        echo "Error: grok 未安装" >&2
         return 1
       }
-      local -a uargs=(-p --mode ask --output-format text)
+      local -a uargs=(-p --sandbox read-only --permission-mode plan --max-turns 1 --output-format plain)
       [[ -n ${AI_GIT_MODEL:-} ]] && uargs+=(--model "$AI_GIT_MODEL")
-      cursor-agent "${uargs[@]}" "$prompt" 2>/dev/null
+      command grok "${uargs[@]}" -- "$prompt" 2>/dev/null
       ;;
     *)
-      echo "Error: 未知的 AI_GIT_AGENT: $agent（支持 opencode / codex / cursor-agent）" >&2
+      echo "Error: 未知的 AI_GIT_AGENT: $agent（支持 opencode / codex / grok）" >&2
       return 1
       ;;
   esac
@@ -325,19 +325,17 @@ _ai_git_invoke() {
         codex exec "$prompt"
       fi
       ;;
-    cursor-agent)
-      command -v cursor-agent >/dev/null || {
-        echo "Error: cursor-agent 未安装" >&2
+    grok|cursor-agent)
+      command -v grok >/dev/null || {
+        echo "Error: grok 未安装" >&2
         return 1
       }
-      if [[ -n ${AI_GIT_MODEL:-} ]]; then
-        cursor-agent --model "$AI_GIT_MODEL" "$prompt"
-      else
-        cursor-agent "$prompt"
-      fi
+      local -a uargs=(-p --sandbox read-only)
+      [[ -n ${AI_GIT_MODEL:-} ]] && uargs+=(--model "$AI_GIT_MODEL")
+      command grok "${uargs[@]}" -- "$prompt"
       ;;
     *)
-      echo "Error: 未知的 AI_GIT_AGENT: $agent（支持 opencode / codex / cursor-agent）" >&2
+      echo "Error: 未知的 AI_GIT_AGENT: $agent（支持 opencode / codex / grok）" >&2
       return 1
       ;;
   esac

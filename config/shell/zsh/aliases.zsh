@@ -105,6 +105,9 @@ alias qodercn='qoder --yolo'
 alias cca='claude --permission-mode auto'
 alias ccp='claude --permission-mode bypassPermissions'
 
+# grok
+alias grok='grok --permission-mode auto'
+
 # others
 alias rmf='rm -f'
 

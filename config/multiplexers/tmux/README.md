@@ -56,7 +56,7 @@ tmux
 |--------|------|
 | `Prefix` + `-` | 水平分割 |
 | `Prefix` + `\` | 垂直分割 |
-| `Prefix` + `o` | 选择 agent，在右侧 25% 打开（`c`: Claude Code / `x`: Codex / `p`: pi / `u`: cursor-agent / `o`: opencode） |
+| `Prefix` + `o` | 选择 agent，在右侧 25% 打开（`c`: Claude Code / `x`: Codex / `p`: pi / `g`: Grok (auto) / `o`: opencode） |
 | `Prefix` + `h/j/k/l` | 面板导航 (左/下/上/右) |
 | `Prefix` + `H/J/K/L` | 调整面板大小 |
 | `Prefix` + `>` / `<` | 交换面板 |

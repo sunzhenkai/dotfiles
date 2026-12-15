@@ -784,13 +784,14 @@ STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
         script_interp="bash",
     ),
     StandaloneToolSpec(
-        module="cursor",
-        bin_name="cursor-agent",
+        module="grok",
+        bin_name="grok",
+        extra_dirs=("~/.grok/bin",),
         version_args=("--version",),
         check_kind="self_update",
         upgrade_kind="self_cmd_or_script",
         upgrade_args=("update",),
-        script_url="https://cursor.com/install",
+        script_url="https://x.ai/cli/install.sh",
         script_interp="bash",
     ),
     StandaloneToolSpec(

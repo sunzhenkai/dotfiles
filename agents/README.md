@@ -1,6 +1,6 @@
 # Shared agent skills
 
-跨 Cursor / OpenCode / Codex / Kimi Code / Pi / ZCode / Claude Code / Antigravity 等工具的 **skills 编目与安装编排真相源**。
+跨 Grok / Cursor / OpenCode / Codex / Kimi Code / Pi / ZCode / Claude Code / Antigravity 等工具的 **skills 编目与安装编排真相源**。
 
 自有共享 skill 已迁至 [`sunzhenkai/solo-skills`](https://github.com/sunzhenkai/solo-skills)（独立维护），本仓库以第三方 group `solo-skills` 消费（经 lock 锁定、`dotf agents -c` 下发）。`agents/skills/` 是 first-party skill 源，当前只有 `dotfiles`（`dotf` CLI 的使用说明），编目里非 optional 即默认全局安装。
 
@@ -10,7 +10,7 @@
 
 ```shell
 dotf agents -i                 # 计划展开为各 agent CLI 的独立 install 动作
-dotf cursor -i                 # 仅安装 Cursor CLI
+dotf grok -i                   # 仅安装 Grok Build CLI（别名 cursor）
 dotf agents -c                 # 聚合同步 skills（~/.agents/skills → Claude Code）+ 全局 AGENTS.md
 dotf skills -c                 # 安装编目 Desired Set 的全部 skill（first-party + 锁定第三方 + OpenSpec CLI）；不含 AGENTS.md
 dotf skills -i <name>          # npx skills 按需安装；先匹配 group，再匹配 skill id 或 alias，最后透传给 npx；-g 全局 / --project 项目 / -y 跳过询问

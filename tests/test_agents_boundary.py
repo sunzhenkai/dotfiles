@@ -39,7 +39,7 @@ def test_agents_install_plan_expands_tools() -> None:
     document = json.loads(r.stdout)
     assert document["header"] == "DOTF_EXECUTION_PLAN"
     planned = {(action["action"], action["module"]) for action in document["actions"]}
-    for tool in ("cursor", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity"):
+    for tool in ("grok", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity"):
         assert ("install", tool) in planned
     # 已移除的 vendor 不进安装计划
     assert ("install", "claude") not in planned
@@ -51,12 +51,13 @@ def test_agents_install_plan_expands_tools() -> None:
 def test_removed_vendors_not_in_tools_or_bundle() -> None:
     for removed in ("claude", "qoder", "codebuddy-code", "mcode"):
         assert removed not in TOOLS
+    assert "grok" in TOOLS
     assert "zcode" in TOOLS
     assert "antigravity" in TOOLS
     assert "kiro" not in TOOLS
     bundle = (ROOT / "src" / "dotf_core" / "planner.py").read_text(encoding="utf-8")
     assert (
-        'AGENTS_INSTALL_BUNDLE = ("cursor", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity")'
+        'AGENTS_INSTALL_BUNDLE = ("grok", "opencode", "codex", "kimi-code", "pi", "omp", "zcode", "claude-code", "claude-plugins", "antigravity")'
         in bundle
     )
 
@@ -85,39 +86,41 @@ def test_agents_config_plan_does_not_pull_tool_configs() -> None:
     planned = {(action["action"], action["module"]) for action in json.loads(r.stdout)["actions"]}
     assert ("config", "agents") in planned
     assert ("config", "claude") not in planned
-    assert ("config", "cursor") not in planned
+    assert ("config", "grok") not in planned
 
 
-def test_cursor_install_plan_is_solo() -> None:
-    r = subprocess.run(
-        [
-            "python3",
-            str(ROOT / "src" / "dotf_core" / "planner.py"),
-            "plan",
-            "--actions",
-            "install",
-            "--modules",
-            "cursor",
-            "--os",
-            "ubuntu",
-            "--format",
-            "machine",
-        ],
-        capture_output=True,
-        text=True,
-        cwd=str(ROOT),
-        check=False,
-    )
-    assert r.returncode == 0, r.stdout
-    planned = {(action["action"], action["module"]) for action in json.loads(r.stdout)["actions"]}
-    assert ("install", "cursor") in planned
-    assert ("install", "kiro") not in planned
-    assert ("install", "agents") not in planned
+def test_grok_install_plan_is_solo() -> None:
+    for requested in ("grok", "cursor"):
+        r = subprocess.run(
+            [
+                "python3",
+                str(ROOT / "src" / "dotf_core" / "planner.py"),
+                "plan",
+                "--actions",
+                "install",
+                "--modules",
+                requested,
+                "--os",
+                "ubuntu",
+                "--format",
+                "machine",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=str(ROOT),
+            check=False,
+        )
+        assert r.returncode == 0, r.stdout
+        planned = {(action["action"], action["module"]) for action in json.loads(r.stdout)["actions"]}
+        assert ("install", "grok") in planned
+        assert ("install", "kiro") not in planned
+        assert ("install", "agents") not in planned
 
 
 def test_single_tool_config_source_has_no_sync_call() -> None:
     text = (ROOT / "scripts" / "lib" / "dispatch_config.sh").read_text(encoding="utf-8")
-    # install_cursor 等函数体内不应再调用 sync
+    # install_grok / install_cursor 等函数体内不应再调用 sync
+    assert "sync_agents grok" not in text
     assert "sync_agents cursor" not in text
     assert "sync_agents kiro" not in text
     assert "sync_agents codex" not in text

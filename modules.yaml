@@ -231,13 +231,25 @@ modules:
       preserve: []
       exclude: []
 
-  - name: cursor
+  - name: grok
     kind: binary
-    desc: Cursor Agent CLI
+    desc: Grok Build CLI（原 cursor-agent）+ 配置
     group: agents
     install: true
     doctor: true
-    bin: cursor
+    bin: grok
+    aliases: [cursor]
+    config:
+      # config.toml 为运行时可变文件（grok 写回 [models] 等本机偏好），
+      # 走文件级 merge：托管 [ui].permission_mode 与 [compat.cursor].rules，其余本机键保留。
+      source: agents/vendors/grok/config.toml
+      target: ~/.grok/config.toml
+      strategy: merge
+      writable: true
+      sensitive: true
+      target_mode: "0600"
+      preserve: []
+      exclude: []
 
   # kiro 停用：CLI 不再安装、~/.kiro skills 镜像不再分发（2026-11）。
   # - name: kiro

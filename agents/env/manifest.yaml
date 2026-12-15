@@ -2,7 +2,7 @@
 version: 1
 
 tools:
-  - cursor
+  - grok
   - opencode
   - codex
   - kimi-code
@@ -15,17 +15,17 @@ default_profile: research
 modules:
   tools:
     enabled: true
-    tools: [cursor, opencode, codex, kimi-code, pi, zcode, antigravity]
+    tools: [grok, opencode, codex, kimi-code, pi, zcode, antigravity]
     exclude: []
   env:
     enabled: true
-    tools: [cursor, opencode, codex, kimi-code, pi, zcode, antigravity]
+    tools: [grok, opencode, codex, kimi-code, pi, zcode, antigravity]
     exclude: []
   security:
     enabled: true
-    tools: [cursor, opencode, codex, kimi-code, pi, zcode, antigravity]
+    tools: [grok, opencode, codex, kimi-code, pi, zcode, antigravity]
     exclude: []
   agents:
     enabled: true
-    tools: [cursor, opencode, codex, kimi-code, pi, zcode, antigravity]
+    tools: [grok, opencode, codex, kimi-code, pi, zcode, antigravity]
     exclude: []

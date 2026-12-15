@@ -78,3 +78,10 @@ def test_real_registry_exposes_agy_alias() -> None:
     found = modules.find_module(registry, "agy")
     assert found is not None and found["name"] == "antigravity"
     assert "antigravity" not in modules.module_aliases(found)
+
+
+def test_real_registry_exposes_cursor_alias_for_grok() -> None:
+    registry = modules.load_registry()
+    found = modules.find_module(registry, "cursor")
+    assert found is not None and found["name"] == "grok"
+    assert "cursor" in modules.module_aliases(found)

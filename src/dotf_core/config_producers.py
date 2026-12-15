@@ -758,6 +758,151 @@ def omp_config_merge(
     return result
 
 
+def _toml_table_path(header: str) -> tuple[str, ...] | None:
+    try:
+        parsed = tomllib.loads(header.strip() + "\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    parts: list[str] = []
+    node: Any = parsed
+    while isinstance(node, dict) and len(node) == 1:
+        key, nxt = next(iter(node.items()))
+        parts.append(key)
+        node = nxt
+    if isinstance(node, dict) and not node and parts:
+        return tuple(parts)
+    return None
+
+
+def _lookup_toml_table(doc: Mapping[str, Any], path: tuple[str, ...]) -> Mapping[str, Any] | None:
+    node: Any = doc
+    for part in path:
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node if isinstance(node, Mapping) else None
+
+
+def grok_config_merge(managed: str, actual: str | None = None) -> str:
+    """Merge dotf-managed Grok config.toml keys while preserving unmanaged local tables and keys."""
+    if not actual or not actual.strip():
+        return managed
+    managed_doc = tomllib.loads(managed)
+    actual_doc = tomllib.loads(actual)
+    if _toml_subset_matches(managed_doc, actual_doc):
+        return actual
+
+    m_top, m_sections = _split_toml_sections(managed)
+    managed_section_paths = {
+        path for header, _ in m_sections if (path := _toml_table_path(header)) is not None
+    }
+
+    actual_top, actual_sections = _split_toml_sections(actual)
+    extra_top: list[str] = [
+        raw_stmt
+        for key, raw_stmt in _extract_toml_statements(actual_top)
+        if key not in managed_doc
+    ]
+
+    extra_table_stmts: dict[tuple[str, ...], list[str]] = {}
+    extra_blocks: list[str] = []
+    for header, body in actual_sections:
+        clean_body = _trim_trailing_trivia(body)
+        block = header + "".join(clean_body)
+        if not block.endswith("\n"):
+            block += "\n"
+        try:
+            parsed = tomllib.loads(block)
+        except tomllib.TOMLDecodeError:
+            continue
+        if not parsed:
+            continue
+
+        path = _toml_table_path(header)
+        managed_table = _lookup_toml_table(managed_doc, path) if path else None
+        if managed_table is None:
+            extra_blocks.append(block)
+            continue
+
+        missing_stmts = [
+            raw_stmt
+            for k, raw_stmt in _extract_toml_statements(clean_body)
+            if k not in managed_table
+        ]
+        if missing_stmts:
+            if path in managed_section_paths:
+                extra_table_stmts.setdefault(path, []).extend(missing_stmts)
+            else:
+                extra_blocks.append(header + "".join(missing_stmts))
+
+    out_parts: list[str] = []
+    if extra_top:
+        top_text = "".join(m_top).rstrip("\n")
+        if top_text:
+            out_parts.append(top_text + "\n")
+        out_parts.append("".join(extra_top))
+        if m_sections:
+            out_parts.append("\n")
+    else:
+        out_parts.append("".join(m_top))
+
+    for idx, (header, body) in enumerate(m_sections):
+        sec_path = _toml_table_path(header)
+        sec_text = header + "".join(body)
+        if sec_path and sec_path in extra_table_stmts:
+            body_trimmed = list(body)
+            trailing_blanks: list[str] = []
+            while body_trimmed and not body_trimmed[-1].strip():
+                trailing_blanks.insert(0, body_trimmed.pop())
+            sec_text = header + "".join(body_trimmed)
+            if not sec_text.endswith("\n"):
+                sec_text += "\n"
+            sec_text += "".join(extra_table_stmts[sec_path]) + "".join(trailing_blanks)
+            if idx + 1 < len(m_sections) and not trailing_blanks:
+                sec_text += "\n"
+        out_parts.append(sec_text)
+
+    assembled = "".join(out_parts)
+    if extra_blocks:
+        if assembled and not assembled.endswith("\n"):
+            assembled += "\n"
+        if assembled and not assembled.endswith("\n\n"):
+            assembled += "\n"
+        assembled += "\n".join(b.rstrip("\n") for b in extra_blocks) + "\n"
+
+    tomllib.loads(assembled)
+    return assembled
+
+
+def _grok_factory():
+    def _decode_toml(raw: bytes, *, label: str) -> str:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ConfigDeployError(f"{label} is not UTF-8") from exc
+        try:
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigDeployError(f"{label} is malformed TOML") from exc
+        return text
+
+    def produce(context: ProducerContext) -> ProducedContent:
+        managed_text = _decode_toml(context.source_files["."], label="Grok source config.toml")
+        actual_raw = context.actual_files.get(".")
+        actual_text = (
+            _decode_toml(actual_raw, label="Grok target config.toml")
+            if actual_raw is not None
+            else None
+        )
+        return ProducedContent(
+            grok_config_merge(managed_text, actual_text),
+            format="toml",
+            reconcile_owned=actual_raw is not None,
+        )
+
+    return produce
+
+
 def _omp_factory():
     def produce(context: ProducerContext) -> ProducedContent:
         managed = _omp_yaml_object(context.source_files["."], label="OMP source config.yml")
@@ -825,6 +970,8 @@ def producer_for(
         return _antigravity_factory(home_path)
     if module_name == "codex":
         return _codex_factory(repo, home_path)
+    if module_name == "grok":
+        return _grok_factory()
     if module_name == "opencode":
         return _opencode_factory(repo)
     if module_name == "omp":

@@ -1,0 +1,11 @@
+# Grok Build CLI 配置（~/.grok/config.toml，由 dotf grok -c 以 merge 策略托管）
+# 仅声明跨机统一键；[models] 等本机偏好保留在本地。
+
+[ui]
+permission_mode = "auto"
+
+[compat.cursor]
+# 全局 AGENTS.md 与 herdr/orca hooks 已由 ~/.claude/{CLAUDE.md,settings.json} 提供，
+# 关闭 Cursor 的 rules/hooks 兼容扫描，消除 9 条 cursor_hook_entries 告警并避免双份执行。
+rules = false
+hooks = false

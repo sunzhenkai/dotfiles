@@ -42,6 +42,8 @@ private_runtime:
     - ".agents/sessions/**"
     - ".agents/credentials.json"
     - ".cursor/history/**"
+    - ".grok/auth.json"
+    - ".grok/sessions/**"
     - ".codex/history/**"
     - ".codex/sessions/**"
     - ".kiro/sessions/**"
