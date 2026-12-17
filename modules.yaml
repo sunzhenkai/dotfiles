@@ -136,6 +136,7 @@ modules:
     group: agents
     install: true
     doctor: true
+    bin: trae
     enabled: false   # archived
 
   - name: vcpkg
@@ -150,6 +151,7 @@ modules:
     kind: binary
     desc: C/C++ 工具链（llvm/gcc/cmake/ninja 等，可选）
     group: dev
+    depends_on: [homebrew]
     install: true
     doctor: true
     bin: cmake       # L0 doctor 用 cmake 代表整个工具链
@@ -212,7 +214,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: []
-      exclude: []
+      exclude: [README.md]
 
   - name: agents
     kind: binary
@@ -264,6 +266,7 @@ modules:
     kind: binary
     desc: OpenCode CLI + 配置
     group: agents
+    depends_on: [homebrew]
     install: true
     doctor: true
     bin: opencode
@@ -275,13 +278,14 @@ modules:
       writable: true
       sensitive: true
       target_mode: "0700"
-      preserve: [node_modules, skills, commands]
+      preserve: [node_modules, skills, commands, package.json, bun.lock, package-lock.json]
       exclude: []
 
   - name: codex
     kind: binary
     desc: Codex CLI + 配置（不声明 LLM provider / 模型 / 密钥）
     group: agents
+    depends_on: [sdk]
     install: true
     doctor: true
     bin: codex
@@ -316,6 +320,7 @@ modules:
     kind: binary
     desc: Pi coding agent CLI + 配置
     group: agents
+    depends_on: [sdk]
     install: true
     doctor: true
     bin: pi
@@ -328,7 +333,7 @@ modules:
       writable: true
       sensitive: true
       target_mode: "0700"
-      preserve: [npm, auth.json, sessions, archived_sessions, log, mcp.json, mcp-cache.json, mcp-npx-cache.json, models.json, models-store.json, trust.json]
+      preserve: [npm, auth.json, sessions, archived_sessions, log, mcp.json, mcp-cache.json, mcp-npx-cache.json, models.json, models-store.json, trust.json, AGENTS.md, memory, pi-worktree.json, skills, prompts]
       exclude: [README.md, web-search.json]
     extra_configs:
       - id: web-search-xdg
@@ -382,6 +387,7 @@ modules:
     kind: binary
     desc: ZCode CLI
     group: agents
+    depends_on: [sdk]
     install: true
     doctor: true
     bin: zcode
@@ -482,7 +488,7 @@ modules:
       target_mode: "0755"
       preserve: [cache, data, debug, history, pack, plugin, session, sessions,
                  .repro, .tests, doc/tags, lazy-lock.json, lazyvim.json]
-      exclude: []
+      exclude: [Makefile, .gitmodules, .gitignore, README.md, scripts/clean.sh]
 
   - name: helix
     kind: config
@@ -513,7 +519,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: [cache, conversations, extensions, history, plugins, prompts, sessions, workspaces]
-      exclude: []
+      exclude: [README.md, .gitignore]
 
   # ---------- config-only: terminals ----------
   - name: kitty
@@ -530,7 +536,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: [smart_paste.toml]
-      exclude: []
+      exclude: ["__pycache__", "*.pyc", kitty.conf.dft, README.md, USAGE.md, configuration-zh.md, keybindings.md]
 
   - name: alacritty
     kind: config
@@ -538,6 +544,7 @@ modules:
     group: terminals
     doctor: true
     bin: alacritty
+    enabled: false   # archived
     config:
       source: config/terminals/alacritty
       target: ~/.config/alacritty
@@ -546,7 +553,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: []
-      exclude: []
+      exclude: [README.md]
 
   - name: ghostty
     kind: config
@@ -561,8 +568,8 @@ modules:
       writable: true
       sensitive: false
       target_mode: "0755"
-      preserve: []
-      exclude: []
+      preserve: [auto/theme.ghostty]
+      exclude: [config.default, README.md, keybindings.md]
 
   - name: wezterm
     kind: config
@@ -578,7 +585,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: []
-      exclude: []
+      exclude: [keybindings.md, assets/gruvbox_light.png]
 
   - name: iterm2
     kind: config
@@ -612,7 +619,7 @@ modules:
       sensitive: false
       target_mode: "0755"
       preserve: [tmux-config, resurrect, cache, sessions, history]
-      exclude: [plugins, 3rd/tpm/.git]
+      exclude: [plugins, 3rd/tpm/.git, 3rd/tpm/tests, README.md, .gitignore]
 
   - name: zellij
     kind: config
@@ -712,7 +719,7 @@ modules:
       sensitive: true
       target_mode: "0700"
       preserve: [cache, clusters, history, plugins, screen-dumps, sessions, snapshots]
-      exclude: []
+      exclude: [.gitignore]
 
   - name: logseq
     kind: config

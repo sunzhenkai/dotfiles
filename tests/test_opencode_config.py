@@ -27,15 +27,8 @@ def _install(tmp_home: Path) -> subprocess.CompletedProcess[str]:
     env["HOME"] = str(tmp_home)
     env["DOTFILES_ROOT"] = str(ROOT)
     env.pop("DOTF_OPENCODE_PROFILE", None)
-    script = r"""
-set -euo pipefail
-source "$DOTFILES_ROOT/scripts/lib/config_safe.sh"
-source "$DOTFILES_ROOT/scripts/lib/registry.sh"
-source "$DOTFILES_ROOT/scripts/lib/dispatch_config.sh"
-install_opencode
-"""
     return subprocess.run(
-        ["bash", "-c", script],
+        ["bash", str(ROOT / "bin" / "dotf"), "opencode", "-c", "--yes"],
         capture_output=True,
         text=True,
         env=env,

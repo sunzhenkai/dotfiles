@@ -47,6 +47,8 @@ private_runtime:
     - ".codex/history/**"
     - ".codex/sessions/**"
     - ".kiro/sessions/**"
+    - ".pi/tasks/**"
+    - ".qoder/**"
     - ".zcode/history/**"
     - ".gemini/antigravity/**"
     - ".gemini/antigravity-cli/**"
@@ -63,6 +65,7 @@ scan:
   tracked_roots:
     - agents
     - scripts/modules/agents
+    - src
   text_extensions:
     - .py
     - .sh

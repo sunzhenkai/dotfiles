@@ -226,17 +226,17 @@ try_install_deps() {
   case "$family" in
   debian)
     sudo apt-get update
-    sudo apt-get install -y bash git curl python3
+    sudo apt-get install -y bash git curl python3 python3-yaml python3-pip
     ;;
   rhel)
     if have_cmd dnf; then
-      sudo dnf install -y bash git curl python3
+      sudo dnf install -y bash git curl python3 python3-pyyaml python3-pip
     else
-      sudo yum install -y bash git curl python3
+      sudo yum install -y bash git curl python3 python3-pyyaml python3-pip
     fi
     ;;
   arch)
-    sudo pacman -Sy --needed --noconfirm bash git curl python
+    sudo pacman -S --needed --noconfirm bash git curl python python-yaml python-pip
     ;;
   darwin)
     if have_cmd brew; then
@@ -248,8 +248,8 @@ try_install_deps() {
     return 1
     ;;
   esac
-  # PyYAML 统一走 pip，不绑发行版包
-  install_pyyaml || true
+  # 若发行版包未满足 PyYAML，则回退 pip
+  python3 -c 'import yaml' >/dev/null 2>&1 || install_pyyaml || true
 }
 
 # ---- main ----

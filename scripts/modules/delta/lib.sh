@@ -6,19 +6,28 @@
 source "$SCRIPT_DIR/scripts/lib/common.sh"
 
 install_delta() {
-  # 确保 brew 可用（由 homebrew.sh 提供，此处兜底）
-  command -v setup_brew_path &>/dev/null && setup_brew_path
+  local brew_bin=""
+  if brew_bin="$(dotf_brew_bin 2>/dev/null)"; then
+    eval "$("$brew_bin" shellenv 2>/dev/null)"
+  fi
 
   echo "---- Installing git-delta ----"
 
-  # 安装 git-delta（brew 包名为 git-delta，命令名为 delta）
+  # 安装 git-delta（优先 Homebrew，Linux 回退系统包管理器）
   if ! command -v delta &>/dev/null; then
-    echo "通过 Homebrew 安装 git-delta..."
-    if ! command -v brew &>/dev/null; then
-      echo "✗ 未找到 Homebrew，请先运行: dotf homebrew -i"
+    if command -v brew &>/dev/null; then
+      echo "通过 Homebrew 安装 git-delta..."
+      brew install git-delta
+    elif command -v pacman &>/dev/null; then
+      sudo pacman -S --needed --noconfirm git-delta
+    elif command -v apt-get &>/dev/null; then
+      sudo apt-get install -y git-delta
+    elif command -v dnf &>/dev/null; then
+      sudo dnf install -y git-delta
+    else
+      echo "✗ 未找到 Homebrew 或受支持的系统包管理器，请先运行: dotf homebrew -i" >&2
       return 1
     fi
-    brew install git-delta
   else
     echo "git-delta 已安装: $(delta --version 2>&1 | head -1)"
   fi

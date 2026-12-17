@@ -31,7 +31,6 @@ end
 
 local function insert_multiple_lines(lines)
 	local row = vim.fn.line(".") - 1 -- 当前行号（0-based）
-	local line_count = vim.api.nvim_buf_line_count(0)
 	-- 在下一行开始插入多行（利用 nvim_buf_set_lines）
 	vim.api.nvim_buf_set_lines(0, row + 1, row + 1, true, lines)
 	-- 调整光标到新插入的第一行的行首（可选）
@@ -49,8 +48,8 @@ keymap.set("n", "<Leader>zit", function()
 end, { desc = "Insert datetime", silent = true, noremap = true })
 
 -- custome template keymaps
--- c++ file doxygen style comment
-keymap.set("n", "<Leader>td", function()
+-- c++ file doxygen style comment (use <Leader>zid to avoid colliding with neotest <leader>td)
+keymap.set("n", "<Leader>zid", function()
 	local lines_to_insert = {
 		"/**",
 		" * @file " .. get_filename(),
@@ -121,7 +120,7 @@ local grep_no_test_exclude = {
 	"**/testdata/**",
 	"**/__tests__/**",
 }
-keymap.set("n", "<leader>sE", LazyVim.pick("live_grep", { file_ignore_patterns = grep_no_test_exclude }), {
+keymap.set("n", "<leader>sE", LazyVim.pick("live_grep", { exclude = grep_no_test_exclude }), {
 	desc = "Grep (Root Dir, no test files)",
 })
 

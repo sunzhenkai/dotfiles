@@ -19,7 +19,7 @@ install_omp() {
 
   echo "正在安装 oh-my-pi (omp) coding agent..."
   # 强制官方源：镜像可能未收录 @oh-my-pi 包（与 pi 模块同理）
-  curl -fsSL https://omp.sh/install | npm_config_registry=https://registry.npmjs.org sh
+  npm_config_registry=https://registry.npmjs.org dotf_fetch_run --interp sh https://omp.sh/install
 
   _ensure_omp_path
 

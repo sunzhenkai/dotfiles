@@ -342,7 +342,9 @@ def cmd_upgrade(ctx: Ctx, argv: list[str]) -> int:
             print("已取消")
             return 0
 
-    upgrade_report = packages.run_upgrades(report, matched, dry_run=ctx.dry_run)
+    upgrade_report = packages.run_upgrades(
+        report, matched, dry_run=ctx.dry_run, continue_on_error=ctx.continue_on_error
+    )
     failed = [res for res in upgrade_report.results if res.status == "failed"]
 
     if ctx.json:

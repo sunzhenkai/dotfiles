@@ -357,10 +357,9 @@ def _safe_message(value: Any) -> str | None:
     return text[:200] or None
 
 
-def cmd_create(args: argparse.Namespace) -> int:
-    document = plan_protocol.validate(plan_protocol.load(Path(args.plan)))
-    root, runs = _prepare_state()
-    del root
+def create_run(document: dict[str, Any]) -> tuple[str, Path]:
+    """Create and persist a new running journal from an already-validated plan document."""
+    _, runs = _prepare_state()
     run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}-{secrets.token_hex(8)}"
     timestamp = now()
     actions = []
@@ -382,6 +381,12 @@ def cmd_create(args: argparse.Namespace) -> int:
     path, _ = _save_journal(journal)
     if path.parent != runs:
         raise StateError("journal 路径边界无效")
+    return run_id, path
+
+
+def cmd_create(args: argparse.Namespace) -> int:
+    document = plan_protocol.validate(plan_protocol.load(Path(args.plan)))
+    run_id, path = create_run(document)
     print(f"{run_id}\t{path}")
     return 0
 
@@ -392,61 +397,101 @@ def _action_at(journal: dict[str, Any], index: int) -> dict[str, Any]:
     return journal["actions"][index - 1]
 
 
-def cmd_action_start(args: argparse.Namespace) -> int:
-    journal, _, _ = _load_journal(args.run_id)
+def action_start(run_id: str, index: int) -> None:
+    journal, _, _ = _load_journal(run_id)
     if journal["complete"] or journal["status"] != "running":
         raise StateError("run 已结束")
-    action = _action_at(journal, args.index)
+    action = _action_at(journal, index)
     if action["status"] != "pending":
         raise StateError("action 不是 pending")
     timestamp = now()
     action["status"] = "running"
     action["started_at"] = timestamp
-    journal["current_action"] = {"index": args.index, "module": action["module"], "action": action["action"]}
+    journal["current_action"] = {"index": index, "module": action["module"], "action": action["action"]}
     journal["updated_at"] = timestamp
     _save_journal(journal)
+
+
+def cmd_action_start(args: argparse.Namespace) -> int:
+    action_start(args.run_id, args.index)
     return 0
 
 
-def cmd_action_finish(args: argparse.Namespace) -> int:
-    journal, _, _ = _load_journal(args.run_id)
+def action_finish(
+    run_id: str,
+    index: int,
+    status: str,
+    *,
+    result_status: str | None = None,
+    duration_ms: int = 0,
+    exit_code: int = 0,
+    reason: str | None = None,
+) -> None:
+    journal, _, _ = _load_journal(run_id)
     if journal["complete"]:
         raise StateError("run 已结束")
-    action = _action_at(journal, args.index)
-    payload = json.load(sys.stdin) if not sys.stdin.isatty() else {}
-    if not isinstance(payload, dict) or set(payload) - {"result_status", "duration_ms", "exit_code", "reason"}:
-        raise StateError("action checkpoint 输入无效")
-    status = args.status
+    action = _action_at(journal, index)
     if status not in TERMINAL_ACTION_STATES:
         raise StateError("终态 action status 无效")
     if action["status"] not in {"pending", "running"}:
         raise StateError("action 已结束")
     timestamp = now()
-    result_status = payload.get("result_status") or (status if status in RESULT_STATES else None)
-    if result_status not in RESULT_STATES:
+    resolved_result = result_status or (status if status in RESULT_STATES else None)
+    if resolved_result not in RESULT_STATES:
         raise StateError("result status 无效")
-    duration = payload.get("duration_ms", 0)
-    exit_code = payload.get("exit_code", 0)
-    _integer(duration, "duration_ms")
+    _integer(duration_ms, "duration_ms")
     _integer(exit_code, "exit_code")
     code = {
-        "completed": result_status,
+        "completed": resolved_result,
         "failed": "handler-failed",
         "blocked": "dependency-blocked",
         "not-run": "not-run",
         "interrupted": "interrupted",
     }[status]
-    reason = payload.get("reason")
     action.update({
-        "status": status, "result_status": result_status,
+        "status": status, "result_status": resolved_result,
         "started_at": action["started_at"] or timestamp, "ended_at": timestamp,
-        "duration_ms": duration, "exit_code": exit_code, "reason_code": code,
+        "duration_ms": duration_ms, "exit_code": exit_code, "reason_code": code,
         "message": _safe_message(reason) or code,
     })
     journal["current_action"] = None
     journal["updated_at"] = timestamp
     _save_journal(journal)
+
+
+def cmd_action_finish(args: argparse.Namespace) -> int:
+    payload = json.load(sys.stdin) if not sys.stdin.isatty() else {}
+    if not isinstance(payload, dict) or set(payload) - {"result_status", "duration_ms", "exit_code", "reason"}:
+        raise StateError("action checkpoint 输入无效")
+    action_finish(
+        args.run_id,
+        args.index,
+        args.status,
+        result_status=payload.get("result_status"),
+        duration_ms=payload.get("duration_ms", 0),
+        exit_code=payload.get("exit_code", 0),
+        reason=payload.get("reason"),
+    )
     return 0
+
+
+MAX_RETAINED_RUNS = 50
+
+
+def _prune_old_runs(runs_dir: Path, *, keep_run_id: str) -> None:
+    """Keep the newest MAX_RETAINED_RUNS journal files so ~/.local/state/dotf/runs/ stays bounded."""
+    try:
+        entries = sorted(runs_dir.glob("run-*.json"), reverse=True)
+    except OSError:
+        return
+    keep_name = f"{keep_run_id}.json"
+    for old in entries[MAX_RETAINED_RUNS:]:
+        if old.name == keep_name:
+            continue
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 
 def _finalize(journal: dict[str, Any], status: str) -> tuple[Path, Path]:
@@ -470,30 +515,39 @@ def _finalize(journal: dict[str, Any], status: str) -> tuple[Path, Path]:
     })
     journal_path, raw = _save_journal(journal)
     latest = _write_latest(journal, raw)
+    _prune_old_runs(journal_path.parent, keep_run_id=journal["run_id"])
     return journal_path, latest
 
 
-def cmd_finalize(args: argparse.Namespace) -> int:
-    journal, _, _ = _load_journal(args.run_id)
+def finalize_run(run_id: str, status: str) -> tuple[Path, Path]:
+    journal, _, _ = _load_journal(run_id)
     if journal["complete"]:
         raise StateError("run 已结束")
-    if args.status not in {"completed", "failed"}:
+    if status not in {"completed", "failed"}:
         raise StateError("final status 无效")
-    journal_path, latest = _finalize(journal, args.status)
+    return _finalize(journal, status)
+
+
+def cmd_finalize(args: argparse.Namespace) -> int:
+    journal_path, latest = finalize_run(args.run_id, args.status)
     print(f"{journal_path}\t{latest}")
     return 0
 
 
-def cmd_interrupt(args: argparse.Namespace) -> int:
-    journal, _, _ = _load_journal(args.run_id)
+def interrupt_run(run_id: str) -> None:
+    journal, _, _ = _load_journal(run_id)
     if journal["complete"]:
-        return 0
+        return
     _finalize(journal, "interrupted")
+
+
+def cmd_interrupt(args: argparse.Namespace) -> int:
+    interrupt_run(args.run_id)
     return 0
 
 
-def cmd_emit_json(args: argparse.Namespace) -> int:
-    journal, raw, _ = _load_journal(args.run_id)
+def build_json_payload(run_id: str) -> dict[str, Any]:
+    journal, raw, _ = _load_journal(run_id)
     if not journal["complete"]:
         raise StateError("run 未结束")
     payload = _summary_from_journal(journal, raw)
@@ -504,7 +558,12 @@ def cmd_emit_json(args: argparse.Namespace) -> int:
         if key in counts:
             counts[key] += 1
     payload["summary"] = counts
-    print(json.dumps(sanitize_for_json(payload), ensure_ascii=False, sort_keys=True, indent=2))
+    return sanitize_for_json(payload)
+
+
+def cmd_emit_json(args: argparse.Namespace) -> int:
+    payload = build_json_payload(args.run_id)
+    print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
 

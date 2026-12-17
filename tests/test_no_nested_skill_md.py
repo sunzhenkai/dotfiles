@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_TREES = (".agents/skills", "agents/skills", "agents/skills-archive")
+SKILL_TREES = (".agents/skills", "agents/skills")
 
 
 def test_only_skill_root_has_skill_md() -> None:

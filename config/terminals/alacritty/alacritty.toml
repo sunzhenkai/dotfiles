@@ -2,7 +2,7 @@
 TERM = "xterm-256color"
 
 [general]
-import = ["~/.config/alacritty/3rd/alacritty-theme/themes/gruvbox_light.toml"]
+import = ["~/.config/alacritty/themes/gruvbox_light.toml"]
 
 [window]
 startup_mode = "Fullscreen"

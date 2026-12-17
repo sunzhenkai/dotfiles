@@ -64,7 +64,7 @@ dotf config [--check|--apply] [--modules a,b] [--format table|tsv|json]
 dotf retry
 dotf outdated [target...] [--all] [--offline] [--json]
 dotf upgrade [target...] [--check] [--dry-run] [--yes] [--json]
-dotf pull | -h
+dotf pull | update | -h
 
 Commands:
   init              OS + 使用场景 profile 初始化（统一 planner）
@@ -75,6 +75,7 @@ Commands:
   upgrade           升级本机非 SDK 包与独立工具（系统包仅提示，不自动 sudo）
   tui               TTY 管理面；无参数 `dotf` 仍是帮助
   pull              Pull latest updates (with stash protection)
+  update            Pull latest updates and print commit summary + sync hints
 
 Actions / controls:
   -i/-c/-d          Install / config / doctor
@@ -89,7 +90,7 @@ Actions / controls:
   --deep            Enable doctor L1
   -h                Show help
 
-There is no standalone update verb; re-run install/config/apply to re-apply.
+There is no module-level update verb; re-run install/config/apply to re-apply (`dotf update` only pulls the repo and prints next-step hints).
 Skill apply and remove only change this machine's XDG overlay, never the repo catalog or lock.
 
 Confirm model:
@@ -165,11 +166,7 @@ PYTHONPATH=src python3 -m dotf_core.overlays init     # 新机创建外置安全
 PYTHONPATH=src python3 -m dotf_core.overlays migrate  # 迁移旧仓库 local 配置
 ```
 
-默认 Agent profile 是低风险 `research`，不会启用 browser；`browser` / `full` 必须显式选择。普通 `dotf agents -c` 只写 HOME 与 XDG state，不反写仓库模板。维护者修改 `agents/env/` 后需显式生成并审查模板：
-
-```shell
-python3 src/agents/generate_templates.py
-# CI 使用同一命令后执行 git diff --exit-code
-```
+默认 Agent profile 是低风险 `research`。普通 `dotf agents -c` 只写 HOME 与 XDG state，不反写仓库。
+各工具配置模板由 `agents/vendors/` 维护并经 `dotf <tool> -c` 按 `modules.yaml` 策略安全部署。
 
 执行状态写入 `${XDG_STATE_HOME:-$HOME/.local/state}/dotf/runs/` 的逐动作 journal。事务失败会逆序 rollback；若 rollback 本身失败，保留 `failed-rollback` journal 与备份供人工恢复，不要重新创建可写整目录软链。普通失败可用 `dotf retry`，它会从最近完整摘要选出 failed 动作并重新经过正常 planner/registry/OS 校验。

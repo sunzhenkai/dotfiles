@@ -3,35 +3,36 @@
 
 from __future__ import annotations
 
-import json
 import os
-import subprocess
 import sys
-import tempfile
+from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dotf_core import execution_state  # noqa: E402
 from dotf_core import plan_protocol  # noqa: E402
+from dotf_core import planner  # noqa: E402
+from dotf_core import registry as modules  # noqa: E402
 from dotf_core.sanitize import sanitize_for_terminal  # noqa: E402
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        print("用法: retry_plan.py <report.json> <out-plan>", file=sys.stderr)
-        return 2
-    report_path = Path(sys.argv[1])
-    out_path = Path(sys.argv[2])
+class RetryPlanError(RuntimeError):
+    def __init__(self, message: str, rc: int = 1) -> None:
+        super().__init__(message)
+        self.rc = rc
+
+
+def build_retry_document(report_path: Path | None = None) -> tuple[dict[str, Any], int]:
+    """Build and validate a retry plan document directly from the latest summary."""
     try:
         summary = execution_state.load_latest_summary(report_path)
     except execution_state.StateError as exc:
-        print(f"错误: 最近执行报告不可用: {sanitize_for_terminal(str(exc))}", file=sys.stderr)
-        return 2
+        raise RetryPlanError(f"错误: 最近执行报告不可用: {sanitize_for_terminal(str(exc))}", rc=2) from exc
 
     failed = [action for action in summary["actions"] if action["status"] == "failed"]
     if not failed:
-        print("错误: 最近执行报告中没有 failed 动作", file=sys.stderr)
-        return 1
+        raise RetryPlanError("错误: 最近执行报告中没有 failed 动作", rc=1)
 
     candidates = [
         {
@@ -43,53 +44,78 @@ def main() -> int:
     ]
     candidate_pairs = {(item["module"], item["action"]) for item in candidates}
     if len(candidate_pairs) != len(candidates):
-        print("错误: 最近执行报告包含重复 failed 动作", file=sys.stderr)
-        return 1
+        raise RetryPlanError("错误: 最近执行报告包含重复 failed 动作", rc=1)
 
-    candidate_fd, candidate_name = tempfile.mkstemp(prefix="dotf-retry-candidates-", suffix=".json")
-    os.fchmod(candidate_fd, 0o600)
     try:
-        with os.fdopen(candidate_fd, "w", encoding="utf-8") as stream:
-            json.dump(candidates, stream, ensure_ascii=False, sort_keys=True)
-            stream.write("\n")
-        command = [
-            sys.executable,
-            str(Path(__file__).resolve().parent / "planner.py"),
-            "plan",
-            "--format",
-            "machine",
-            "--os",
-            summary["os"],
-            "--retry-candidates",
-            candidate_name,
+        registry = modules.load_registry()
+        profiles_data = modules.load_profiles()
+        strict_errors = modules.validate_registry(
+            registry, profiles_data=profiles_data, strict_handlers=True
+        )
+    except (OSError, SystemExit) as exc:
+        raise RetryPlanError(f"计划前置校验失败: {exc}", rc=2) from exc
+    if strict_errors:
+        lines = ["计划前置 strict registry/handler 校验失败:"] + [
+            f"  - {error}" for error in strict_errors
         ]
-        if summary["profile"] is not None:
-            command.extend(["--profile", summary["profile"]])
-        planned = subprocess.run(command, capture_output=True, text=True, check=False)
-        if planned.returncode != 0:
-            message = sanitize_for_terminal(planned.stderr or planned.stdout or "retry planner failed")
-            print(message.rstrip(), file=sys.stderr)
-            print("建议: 重新运行正常计划（如 dotf init / 指定模块）", file=sys.stderr)
-            return planned.returncode
+        lines.append("建议: 重新运行正常计划（如 dotf init / 指定模块）")
+        raise RetryPlanError("\n".join(lines), rc=1)
 
+    plan = planner.build_retry_plan(
+        candidates,
+        os_id=summary["os"],
+        profile=summary["profile"],
+        registry=registry,
+        profiles_data=profiles_data,
+    )
+    if plan.errors:
+        lines = ["计划校验失败:"] + [f"  - {error}" for error in plan.errors]
+        lines.append("建议: 重新运行正常计划（如 dotf init / 指定模块）")
+        raise RetryPlanError("\n".join(lines), rc=1)
+
+    try:
+        document = plan_protocol.make_document(
+            requested_os=plan.requested_os,
+            detected_os=plan.detected_os,
+            planned_os=plan.os_id,
+            profile=plan.profile,
+            requested_actions=plan.requested_actions,
+            registry=plan.registry,
+            ordered_modules=plan.ordered_modules,
+            actions=[asdict(action) for action in plan.actions],
+        )
+        document = plan_protocol.validate(document)
+    except (OSError, plan_protocol.ProtocolError, ValueError) as exc:
+        raise RetryPlanError(f"错误: retry 计划生成失败: {sanitize_for_terminal(str(exc))}", rc=2) from exc
+
+    actual_pairs = {(item["module"], item["action"]) for item in document["actions"]}
+    if actual_pairs != candidate_pairs or len(document["actions"]) != len(candidates):
+        raise RetryPlanError("错误: retry planner 产生了候选之外的新动作", rc=2)
+
+    return document, len(candidates)
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("用法: retry_plan.py <report.json> <out-plan>", file=sys.stderr)
+        return 2
+    report_path = Path(sys.argv[1])
+    out_path = Path(sys.argv[2])
+    try:
+        document, count = build_retry_document(report_path)
         temporary = out_path.with_name(f".{out_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(planned.stdout, encoding="utf-8")
+        temporary.write_text(plan_protocol.dumps(document), encoding="utf-8")
         os.chmod(temporary, 0o600)
-        document = plan_protocol.validate(plan_protocol.load(temporary))
-        actual_pairs = {(item["module"], item["action"]) for item in document["actions"]}
-        if actual_pairs != candidate_pairs or len(document["actions"]) != len(candidates):
-            temporary.unlink(missing_ok=True)
-            print("错误: retry planner 产生了候选之外的新动作", file=sys.stderr)
-            return 2
         os.replace(temporary, out_path)
         os.chmod(out_path, 0o600)
-    except (OSError, plan_protocol.ProtocolError, ValueError) as exc:
+    except RetryPlanError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.rc
+    except OSError as exc:
         print(f"错误: retry 计划生成失败: {sanitize_for_terminal(str(exc))}", file=sys.stderr)
         return 2
-    finally:
-        Path(candidate_name).unlink(missing_ok=True)
 
-    print(f"将重试 {len(candidates)} 个失败动作")
+    print(f"将重试 {count} 个失败动作")
     return 0
 
 

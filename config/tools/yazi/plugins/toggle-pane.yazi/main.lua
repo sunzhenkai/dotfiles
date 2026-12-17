@@ -40,7 +40,7 @@ local function entry(st, job)
 		st.parent, st.current, st.preview = nil, nil, nil
 	end
 
-	ya.app_emit("resize", {})
+	ya.emit("resize", {})
 end
 
 return { entry = entry }

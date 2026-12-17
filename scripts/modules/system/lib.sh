@@ -45,17 +45,21 @@ init_docker() {
 
     case "$ID" in
     ubuntu | debian | pop | linuxmint)
+      local docker_os="$ID"
+      case "$ID" in
+      pop | linuxmint) docker_os="ubuntu" ;;
+      esac
       # Add Docker's official GPG key:
       sudo apt-get update
       sudo apt-get install -y ca-certificates curl
       sudo install -m 0755 -d /etc/apt/keyrings
-      sudo curl -fsSL "https://download.docker.com/linux/${ID}/gpg" -o /etc/apt/keyrings/docker.asc
+      sudo curl -fsSL --proto '=https' --proto-redir '=https' "https://download.docker.com/linux/${docker_os}/gpg" -o /etc/apt/keyrings/docker.asc
       sudo chmod a+r /etc/apt/keyrings/docker.asc
 
       # Add the repository to Apt sources:
       sudo tee "/etc/apt/sources.list.d/docker.sources" >/dev/null <<EOF
 Types: deb
-URIs: https://download.docker.com/linux/${ID}
+URIs: https://download.docker.com/linux/${docker_os}
 Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
 Components: stable
 Signed-By: /etc/apt/keyrings/docker.asc
@@ -66,13 +70,16 @@ EOF
       ;;
 
     fedora | rhel | centos | rocky | almalinux | alinux | amzn)
+      local docker_repo="https://download.docker.com/linux/centos/docker-ce.repo"
+      [ "$ID" = "fedora" ] && docker_repo="https://download.docker.com/linux/fedora/docker-ce.repo"
       sudo dnf -y install dnf-plugins-core
-      sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo
+      sudo dnf config-manager addrepo --from-repofile="$docker_repo" 2>/dev/null \
+        || sudo dnf config-manager --add-repo "$docker_repo"
       sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
       ;;
 
     arch | manjaro | endeavouros)
-      sudo pacman -Sy --noconfirm docker docker-compose docker-buildx
+      sudo pacman -S --needed --noconfirm docker docker-compose docker-buildx
       ;;
 
     *)
@@ -130,41 +137,22 @@ EOF
 init_debian() {
   echo "---- Initializing Debian/Ubuntu ----"
 
-  # 基础工具
   sudo apt-get update
-  sudo apt-get install -y curl wget pkg-config
+  sudo apt-get install -y \
+    curl wget pkg-config git zsh \
+    autoconf automake binutils bison findutils flex gawk \
+    gettext grep gzip libtool m4 make patch pkgconf sed texinfo \
+    gcc g++ build-essential \
+    python3-pip python3-virtualenv python3-venv python3-yaml \
+    gdb vim zip unzip tar xz-utils \
+    libreadline-dev libssl-dev procps sqlite3 libsqlite3-dev \
+    imagemagick libmagickwand-dev \
+    default-libmysqlclient-dev mariadb-client \
+    xclip xsel wl-clipboard
 
-  # 开发工具链
-  sudo apt-get install -y git autoconf automake binutils bison findutils flex gawk \
-    gettext grep gzip libtool m4 make patch pkgconf sed texinfo
+  # 设置 pkg-config 路径（兼容 x86_64 与 arm64）
+  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/lib/pkgconfig"
 
-  # GCC 版本（使用系统默认或指定版本）
-  local GCC_VERSION="${GCC_VERSION:-$(gcc -dumpversion 2>/dev/null | cut -d. -f1 || echo 12)}"
-  sudo apt-get install -y gcc-${GCC_VERSION} g++-${GCC_VERSION} ||
-    sudo apt-get install -y gcc g++
-
-  # Python 环境
-  sudo apt-get install -y python3-pip python3-virtualenv python3-venv
-
-  # 实用工具
-  sudo apt-get install -y gdb vim zip unzip tar xz-utils
-
-  # 构建依赖
-  sudo apt-get install -y build-essential libreadline-dev libssl-dev procps sqlite3 libsqlite3-dev
-
-  # ImageMagick
-  sudo apt-get install -y imagemagick libmagickwand-dev
-
-  # MySQL/MariaDB 客户端
-  sudo apt-get install -y libmariadb-dev mariadb-client libmysqlclient-dev
-
-  # tmux-yank 剪贴板（X11: xclip/xsel；Wayland: wl-clipboard）
-  sudo apt-get install -y xclip xsel wl-clipboard
-
-  # 设置 pkg-config 路径（解决 Homebrew/Linuxbrew 覆盖路径的问题）
-  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig"
-
-  # 安装 Python mysqlclient 包
   pip_install_system mysqlclient
 }
 
@@ -172,38 +160,19 @@ init_debian() {
 init_arch() {
   echo "---- Initializing Arch/Manjaro ----"
 
-  # 基础工具
-  sudo pacman -Sy --noconfirm curl wget pkgconf
+  # 避免 -Sy 部分升级；单次批量安装基础系统库与工具链
+  sudo pacman -S --needed --noconfirm \
+    curl wget pkgconf base-devel git zsh gcc \
+    autoconf automake binutils bison flex gawk \
+    gettext grep gzip libtool m4 make patch sed texinfo \
+    python-pip python-virtualenv python-yaml \
+    gdb vim zip unzip tar xz procps-ng \
+    readline openssl sqlite imagemagick \
+    mariadb-libs mariadb-clients python-pymysql \
+    xclip xsel wl-clipboard
 
-  # 开发工具链 (base-devel 包含大部分)
-  sudo pacman -Sy --noconfirm base-devel git autoconf automake binutils bison flex gawk \
-    gettext grep gzip libtool m4 make patch sed texinfo
+  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}/usr/lib/pkgconfig"
 
-  # GCC
-  sudo pacman -Sy --noconfirm gcc
-
-  # Python 环境
-  sudo pacman -Sy --noconfirm python-pip python-virtualenv
-
-  # 实用工具
-  sudo pacman -Sy --noconfirm gdb vim zip unzip tar xz procps-ng
-
-  # 构建依赖
-  sudo pacman -Sy --noconfirm readline openssl sqlite
-
-  # ImageMagick
-  sudo pacman -Sy --noconfirm imagemagick
-
-  # MySQL/MariaDB 客户端
-  sudo pacman -Sy --noconfirm mariadb-libs mariadb-clients python-pymysql
-
-  # tmux-yank 剪贴板（X11: xclip/xsel；Wayland: wl-clipboard）
-  sudo pacman -Sy --noconfirm xclip xsel wl-clipboard
-
-  # 设置 pkg-config 路径
-  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}:/usr/lib/pkgconfig"
-
-  # 安装 Python mysqlclient 包
   pip_install_system mysqlclient
 }
 
@@ -211,38 +180,20 @@ init_arch() {
 init_fedora() {
   echo "---- Initializing Fedora ----"
 
-  # 基础工具
-  sudo dnf install -y curl wget pkgconf-pkg-config
+  sudo dnf install -y \
+    curl wget pkgconf-pkg-config git zsh \
+    autoconf automake binutils bison flex gawk \
+    gettext gzip libtool m4 make patch sed texinfo \
+    gcc gcc-c++ \
+    python3-pip python3-virtualenv python3-pyyaml \
+    gdb vim-enhanced zip unzip tar xz procps-ng \
+    readline-devel openssl-devel sqlite sqlite-devel \
+    ImageMagick ImageMagick-devel \
+    mariadb-devel mariadb \
+    xclip xsel wl-clipboard
 
-  # 开发工具链
-  sudo dnf install -y git autoconf automake binutils bison flex gawk \
-    gettext gzip libtool m4 make patch sed texinfo
+  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}/usr/lib64/pkgconfig:/usr/lib/pkgconfig"
 
-  # GCC
-  sudo dnf install -y gcc gcc-c++
-
-  # Python 环境
-  sudo dnf install -y python3-pip python3-virtualenv
-
-  # 实用工具
-  sudo dnf install -y gdb vim-enhanced zip unzip tar xz procps-ng
-
-  # 构建依赖
-  sudo dnf install -y readline-devel openssl-devel sqlite sqlite-devel
-
-  # ImageMagick
-  sudo dnf install -y ImageMagick ImageMagick-devel
-
-  # MySQL/MariaDB 客户端
-  sudo dnf install -y mariadb-devel mariadb
-
-  # tmux-yank 剪贴板（X11: xclip/xsel；Wayland: wl-clipboard）
-  sudo dnf install -y xclip xsel wl-clipboard
-
-  # 设置 pkg-config 路径
-  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}:/usr/lib64/pkgconfig:/usr/lib/pkgconfig"
-
-  # 安装 Python mysqlclient 包
   pip_install_system mysqlclient
 }
 
@@ -250,39 +201,23 @@ init_fedora() {
 init_rhel() {
   echo "---- Initializing RHEL/CentOS/Rocky ----"
 
-  # 基础工具
-  sudo yum install -y curl wget pkgconfig
-
-  # 开发工具链
-  sudo yum install -y git autoconf automake binutils bison flex gawk \
-    gettext gzip libtool m4 make patch sed texinfo
-
-  # GCC
-  sudo yum install -y gcc gcc-c++
-
-  # Python 环境
-  sudo yum install -y python3-pip python3-virtualenv
-
-  # 实用工具
-  sudo yum install -y gdb vim-enhanced zip unzip tar xz procps-ng
-
-  # 构建依赖
-  sudo yum install -y readline-devel openssl-devel sqlite sqlite-devel
-
-  # ImageMagick
-  sudo yum install -y ImageMagick ImageMagick-devel
-
-  # MySQL/MariaDB 客户端
-  sudo yum install -y mariadb-devel mariadb
+  sudo yum install -y \
+    curl wget pkgconfig git zsh \
+    autoconf automake binutils bison flex gawk \
+    gettext gzip libtool m4 make patch sed texinfo \
+    gcc gcc-c++ \
+    python3-pip python3-virtualenv python3-pyyaml \
+    gdb vim-enhanced zip unzip tar xz procps-ng \
+    readline-devel openssl-devel sqlite sqlite-devel \
+    ImageMagick ImageMagick-devel \
+    mariadb-devel mariadb
 
   # tmux-yank 剪贴板（尽量装齐；部分发行版可能没有 wl-clipboard）
   sudo yum install -y xclip xsel || sudo yum install -y xclip
   sudo yum install -y wl-clipboard 2>/dev/null || true
 
-  # 设置 pkg-config 路径
-  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}:/usr/lib64/pkgconfig:/usr/lib/pkgconfig"
+  export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}/usr/lib64/pkgconfig:/usr/lib/pkgconfig"
 
-  # 安装 Python mysqlclient 包
   pip_install_system mysqlclient
 }
 
@@ -403,11 +338,12 @@ config_zsh() {
     echo "oh-my-zsh is already installed"
   fi
 
-  # 设置 ZSH_CUSTOM 路径（须在 omz 安装之后，安装器可能生成新的 ~/.zshrc）
-  if [ -f ~/.zshrc ]; then
-    # -i.bak 写法 BSD/GNU sed 通用，不依赖 $ID
-    sed -i.dotf-bak 's/^# ZSH_CUSTOM.*/ZSH_CUSTOM=~\/.config\/zsh\/oh-my-zsh/g' ~/.zshrc &&
-      rm -f ~/.zshrc.dotf-bak
+  # 引导 ~/.zshrc 接入受管的 ~/.config/zsh/zshrc.sh（不覆盖用户已有内容）
+  local zshrc_loader='[ -f "$HOME/.config/zsh/zshrc.sh" ] && source "$HOME/.config/zsh/zshrc.sh"'
+  if [ ! -f "$HOME/.zshrc" ]; then
+    printf '%s\n' "$zshrc_loader" >"$HOME/.zshrc"
+  elif ! grep -Fq '.config/zsh/zshrc.sh' "$HOME/.zshrc"; then
+    printf '\n# dotf zsh entry\n%s\n' "$zshrc_loader" >>"$HOME/.zshrc"
   fi
 
   # 更改用户默认 shell 为 zsh

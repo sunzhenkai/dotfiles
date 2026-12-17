@@ -115,11 +115,26 @@ EOF
 setup_sdk() {
   echo "---- Setting up SDKs via mise ----"
 
-  # 检查 mise 是否安装
+  # 检查 mise 是否安装；缺失时尝试用户级官方安装（避免 minimal/remote 强绑 homebrew）
   if ! command -v mise &>/dev/null; then
-    echo "Warning: mise not found, skipping SDK setup"
-    echo "Please install mise first (e.g., brew install mise)"
-    return 0
+    if [ -x "${HOME}/.local/bin/mise" ]; then
+      export PATH="${HOME}/.local/bin:${PATH}"
+    else
+      local brew_bin=""
+      if brew_bin="$(dotf_brew_bin 2>/dev/null)"; then
+        eval "$("$brew_bin" shellenv 2>/dev/null)"
+      fi
+    fi
+  fi
+  if ! command -v mise &>/dev/null; then
+    echo "mise not found, installing user-local mise to ~/.local/bin..."
+    if dotf_fetch_run --interp sh "https://mise.run"; then
+      export PATH="${HOME}/.local/bin:${PATH}"
+    fi
+  fi
+  if ! command -v mise &>/dev/null; then
+    echo "Error: mise not found and auto-install failed (try: brew install mise)" >&2
+    return 1
   fi
 
   # 定义要安装的 SDK 及其版本

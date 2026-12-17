@@ -13,6 +13,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -95,6 +96,12 @@ EXCLUDED_BREW_BASES = frozenset(
         "llvm",
         "clang",
         "cmake",
+        "ninja",
+        "bear",
+        "valgrind",
+        "make",
+        "pkg-config",
+        "pkgconf",
     }
 )
 
@@ -394,12 +401,23 @@ def _is_mise_shim(path: str) -> bool:
 
 def _resolve_executable(name: str, extra_dirs: tuple[str, ...] = ()) -> str | None:
     candidates: list[str] = []
+    seen: set[str] = set()
     found = shutil.which(name)
     if found:
         candidates.append(found)
+        seen.add(found)
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d:
+            cand = os.path.join(d, name)
+            if cand not in seen:
+                candidates.append(cand)
+                seen.add(cand)
     for d in extra_dirs:
         if d:
-            candidates.append(os.path.join(os.path.expanduser(d), name))
+            cand = os.path.join(os.path.expanduser(d), name)
+            if cand not in seen:
+                candidates.append(cand)
+                seen.add(cand)
 
     for cand in candidates:
         if not cand or not os.path.isfile(cand) or not os.access(cand, os.X_OK):
@@ -702,8 +720,14 @@ def _fetch_github_latest(repo: str, *, allow_tag_fallback: bool = True) -> str |
         return None
 
 
-def _fetch_npm_latest(pkg: str, registry: str | None = None) -> str | None:
-    npm_bin, _ = resolve_npm()
+def _fetch_npm_latest(
+    pkg: str,
+    registry: str | None = None,
+    *,
+    npm_bin: str | None = None,
+) -> str | None:
+    if npm_bin is None:
+        npm_bin, _ = resolve_npm()
     if npm_bin:
         cmd = [npm_bin, "view", pkg, "version"]
         if registry:
@@ -768,6 +792,8 @@ STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
         module="claude-code",
         bin_name="claude",
         version_args=("--version",),
+        brew_names=("claude-code",),
+        npm_names=("@anthropic-ai/claude-code",),
         check_kind="url_text",
         check_target="https://downloads.claude.ai/claude-code-releases/latest",
         upgrade_kind="self_cmd",
@@ -826,8 +852,7 @@ STANDALONE_TOOLS: tuple[StandaloneToolSpec, ...] = (
         npm_names=("@openai/codex",),
         check_kind="npm_registry",
         check_target="@openai/codex",
-        upgrade_kind="self_cmd",
-        upgrade_args=("--version",),
+        upgrade_kind="manual",
     ),
     StandaloneToolSpec(
         module="pi",
@@ -1166,7 +1191,7 @@ def _check_brew_backend(
                     )
                 )
 
-    _collect_installed(["list", "--versions"], "formula", outdated_formulae)
+    _collect_installed(["list", "--formula", "--versions"], "formula", outdated_formulae)
     _collect_installed(["list", "--cask", "--versions"], "cask", outdated_casks)
     return items, excluded, seen_names
 
@@ -1238,7 +1263,7 @@ def _check_npm_backend(
     def _probe(entry: tuple[str, str | None]) -> PackageItem:
         pkg_name, cur = entry
         reg = NPM_PACKAGE_REGISTRIES.get(pkg_name)
-        latest = _fetch_npm_latest(pkg_name, registry=reg)
+        latest = _fetch_npm_latest(pkg_name, registry=reg, npm_bin=npm_bin)
         if latest is None:
             return PackageItem(
                 name=pkg_name,
@@ -1296,6 +1321,15 @@ def _query_system_updates(system_pm: str | None) -> dict[str, str]:
                     parts = line.split()
                     if len(parts) >= 2:
                         updates[pkg] = parts[1]
+        elif system_pm == "rpm" and shutil.which("dnf"):
+            proc = _run_cmd(["dnf", "check-update", "--quiet"], timeout=15)
+            # dnf check-update returns 100 when updates are available
+            if proc.returncode in (0, 100):
+                for line in proc.stdout.splitlines():
+                    parts = line.strip().split()
+                    if len(parts) >= 2 and "." in parts[0]:
+                        pkg = parts[0].rsplit(".", 1)[0]
+                        updates[pkg] = parts[1]
     except Exception:
         pass
     return updates
@@ -1308,7 +1342,12 @@ _COMPARABLE_CHECK_KINDS = frozenset(
 _UNKNOWN_CURRENT_REASON = "current version unreadable; cannot verify (manual confirmation required)"
 
 
-def _compare_probe_result(latest: str, current: str | None) -> tuple[str, bool, str | None]:
+def _compare_probe_result(
+    latest: str,
+    current: str | None,
+    *,
+    manual: bool = False,
+) -> tuple[str, bool, str | None]:
     """按 current/latest 得出 (status, upgradable, reason)。
 
     current 缺失或不可解析时返回 unknown：没有可信基线就不能断言 up-to-date。
@@ -1316,6 +1355,8 @@ def _compare_probe_result(latest: str, current: str | None) -> tuple[str, bool, 
     if not current:
         return "unknown", False, _UNKNOWN_CURRENT_REASON
     if compare_versions(current, latest) < 0:
+        if manual:
+            return "outdated", False, "manual upgrade required"
         return "outdated", True, None
     return "up-to-date", False, None
 
@@ -1324,9 +1365,10 @@ def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> t
     """返回 (latest, status, upgradable, reason)。"""
     kind = spec.check_kind
     target = spec.check_target
+    is_manual = spec.upgrade_kind == "manual"
 
     if kind == "self_update":
-        return None, "self-update", True, "upstream uses installer/self-update"
+        return None, "self-update", not is_manual, "upstream uses installer/self-update"
 
     if kind == "url_text":
         try:
@@ -1334,7 +1376,7 @@ def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> t
             latest = extract_version(text) or text
             if not latest:
                 return None, "error", False, "empty version response"
-            status, upgradable, reason = _compare_probe_result(latest, current)
+            status, upgradable, reason = _compare_probe_result(latest, current, manual=is_manual)
             return latest, status, upgradable, reason
         except Exception as exc:
             return None, "error", False, str(exc)
@@ -1346,14 +1388,14 @@ def _probe_standalone_remote(spec: StandaloneToolSpec, current: str | None) -> t
             if spec.upgrade_kind == "self_cmd":
                 return None, "self-update", True, "release metadata unavailable; self-update available"
             return None, "error", False, f"failed to query github:{target}"
-        status, upgradable, reason = _compare_probe_result(latest, current)
+        status, upgradable, reason = _compare_probe_result(latest, current, manual=is_manual)
         return latest, status, upgradable, reason
 
     if kind == "npm_registry":
         latest = _fetch_npm_latest(target, registry=NPM_PACKAGE_REGISTRIES.get(target))
         if latest is None:
             return None, "error", False, f"failed to query npm:{target}"
-        status, upgradable, reason = _compare_probe_result(latest, current)
+        status, upgradable, reason = _compare_probe_result(latest, current, manual=is_manual)
         return latest, status, upgradable, reason
 
     if kind == "gcloud":
@@ -1375,6 +1417,7 @@ def _check_standalone_backend(
     brew_items: list[PackageItem],
     npm_items: list[PackageItem],
     offline: bool,
+    only_modules: set[str] | None = None,
 ) -> tuple[list[PackageItem], bool, set[tuple[str, str]]]:
     """返回 (standalone_items, has_system_managed, shadowed_backend_items)。
 
@@ -1395,14 +1438,17 @@ def _check_standalone_backend(
                 item.module = module
 
     for spec in STANDALONE_TOOLS:
+        if only_modules is not None and spec.module not in only_modules:
+            continue
         brew_hit = any(bn in brew_names_seen for bn in spec.brew_names)
         npm_hit = any(nn in npm_names_seen for nn in spec.npm_names)
 
         if spec.module == "vcpkg":
-            vcpkg_bin = os.path.expanduser("~/.local/vcpkg/vcpkg")
-            if not (os.path.isfile(vcpkg_bin) and os.access(vcpkg_bin, os.X_OK)):
+            vcpkg_root = os.environ.get("VCPKG_ROOT", "").strip()
+            vcpkg_dirs = (vcpkg_root, "~/.local/vcpkg") if vcpkg_root else ("~/.local/vcpkg",)
+            bin_path = resolve_tool_bin("vcpkg", vcpkg_dirs)
+            if not bin_path:
                 continue
-            bin_path = vcpkg_bin
         else:
             bin_path = resolve_tool_bin(spec.bin_name, spec.extra_dirs)
             if not bin_path:
@@ -1512,52 +1558,54 @@ def _check_standalone_backend(
             items.extend(pool.map(_run_probe, pending_probes))
 
     # claude-plugins 与 pi-packages 扩展检查（仅当工具在位且已配置扩展时）
-    claude_bin = resolve_tool_bin("claude")
-    if claude_bin:
-        try:
-            proc = _run_cmd([claude_bin, "plugin", "list"], timeout=5)
-            if proc.returncode == 0 and proc.stdout.strip():
-                items.append(
-                    PackageItem(
-                        name="claude-plugins",
-                        backend="standalone",
-                        module="claude-plugins",
-                        current="installed",
-                        latest=None,
-                        status="self-update",
-                        upgradable=True,
-                        path=claude_bin,
-                        provenance="standalone",
-                        reason="claude plugin marketplace + plugins",
-                    )
-                )
-        except Exception:
-            pass
-
-    pi_bin = resolve_tool_bin("pi")
-    if pi_bin:
-        pi_settings = Path(os.path.expanduser("~/.pi/agent/settings.json"))
-        if pi_settings.is_file():
+    if only_modules is None or "claude-plugins" in only_modules:
+        claude_bin = resolve_tool_bin("claude")
+        if claude_bin:
             try:
-                cfg = json.loads(pi_settings.read_text(encoding="utf-8"))
-                pkgs = cfg.get("packages") if isinstance(cfg, dict) else None
-                if isinstance(pkgs, list) and pkgs:
+                proc = _run_cmd([claude_bin, "plugin", "list"], timeout=5)
+                if proc.returncode == 0 and proc.stdout.strip():
                     items.append(
                         PackageItem(
-                            name="pi-packages",
+                            name="claude-plugins",
                             backend="standalone",
-                            module="pi",
-                            current=f"{len(pkgs)} pkg(s)",
+                            module="claude-plugins",
+                            current="installed",
                             latest=None,
                             status="self-update",
-                            upgradable=True,
-                            path=pi_bin,
+                            upgradable=not offline,
+                            path=claude_bin,
                             provenance="standalone",
-                            reason="pi update",
+                            reason="offline check" if offline else "claude plugin marketplace + plugins",
                         )
                     )
             except Exception:
                 pass
+
+    if only_modules is None or "pi" in only_modules or "pi-packages" in only_modules:
+        pi_bin = resolve_tool_bin("pi")
+        if pi_bin:
+            pi_settings = Path(os.path.expanduser("~/.pi/agent/settings.json"))
+            if pi_settings.is_file():
+                try:
+                    cfg = json.loads(pi_settings.read_text(encoding="utf-8"))
+                    pkgs = cfg.get("packages") if isinstance(cfg, dict) else None
+                    if isinstance(pkgs, list) and pkgs:
+                        items.append(
+                            PackageItem(
+                                name="pi-packages",
+                                backend="standalone",
+                                module="pi",
+                                current=f"{len(pkgs)} pkg(s)",
+                                latest=None,
+                                status="self-update",
+                                upgradable=not offline,
+                                path=pi_bin,
+                                provenance="standalone",
+                                reason="offline check" if offline else "pi update",
+                            )
+                        )
+                except Exception:
+                    pass
 
     if not offline and has_system_managed and system_pm:
         sys_updates = _query_system_updates(system_pm)
@@ -1641,13 +1689,50 @@ def validate_and_filter_targets(
 # ============================================================
 
 
+def _plan_backend_scope(
+    resolved_targets: list[str] | None,
+) -> tuple[bool, bool, set[str] | None]:
+    """返回 (need_brew, need_npm, standalone_modules_or_None)。"""
+    if not resolved_targets:
+        return True, True, None
+    need_brew = False
+    need_npm = False
+    standalone_all = False
+    standalone_mods: set[str] = set()
+    for target in resolved_targets:
+        low = target.lower()
+        if low == "brew":
+            need_brew = True
+        elif low == "npm":
+            need_npm = True
+        elif low in ("standalone", "tools"):
+            standalone_all = True
+            need_brew = True
+            need_npm = True
+        elif low in ("claude-plugins", "pi-packages"):
+            standalone_mods.add(low)
+        elif low in STANDALONE_BY_MODULE:
+            spec = STANDALONE_BY_MODULE[low]
+            standalone_mods.add(spec.module)
+            if spec.brew_names:
+                need_brew = True
+            if spec.npm_names:
+                need_npm = True
+        else:
+            # 可能是具体 brew/npm 包名
+            need_brew = True
+            need_npm = True
+            standalone_all = True
+    return need_brew, need_npm, (None if standalone_all else standalone_mods)
+
+
 def check_packages(
     *,
     targets: list[str] | None = None,
     offline: bool = False,
 ) -> CheckReport:
-    if targets:
-        _resolve_target_aliases(targets)
+    resolved_targets = _resolve_target_aliases(targets) if targets else None
+    need_brew, need_npm, standalone_scope = _plan_backend_scope(resolved_targets)
 
     os_id = mod_registry.detect_os()
     brew_bin, brew_prefix = resolve_brew()
@@ -1667,35 +1752,37 @@ def check_packages(
     brew_items: list[PackageItem] = []
     npm_items: list[PackageItem] = []
 
-    if brew_bin:
+    if brew_bin and need_brew:
         brew_items, brew_excluded, brew_names_seen = _check_brew_backend(
             brew_bin, offline=offline
         )
         all_items.extend(brew_items)
         all_excluded.extend(brew_excluded)
 
-    if npm_bin:
+    if npm_bin and need_npm:
         npm_items, npm_excluded, npm_names_seen = _check_npm_backend(
             npm_bin, offline=offline
         )
         all_items.extend(npm_items)
         all_excluded.extend(npm_excluded)
 
-    standalone_items, _, shadowed_backend_items = _check_standalone_backend(
-        brew_prefix=brew_prefix,
-        npm_prefix=npm_prefix,
-        system_pm=system_pm,
-        brew_names_seen=brew_names_seen,
-        npm_names_seen=npm_names_seen,
-        brew_items=brew_items,
-        npm_items=npm_items,
-        offline=offline,
-    )
-    if shadowed_backend_items:
-        all_items = [
-            item for item in all_items if (item.backend, item.name) not in shadowed_backend_items
-        ]
-    all_items.extend(standalone_items)
+    if standalone_scope is None or standalone_scope:
+        standalone_items, _, shadowed_backend_items = _check_standalone_backend(
+            brew_prefix=brew_prefix,
+            npm_prefix=npm_prefix,
+            system_pm=system_pm,
+            brew_names_seen=brew_names_seen,
+            npm_names_seen=npm_names_seen,
+            brew_items=brew_items,
+            npm_items=npm_items,
+            offline=offline,
+            only_modules=standalone_scope,
+        )
+        if shadowed_backend_items:
+            all_items = [
+                item for item in all_items if (item.backend, item.name) not in shadowed_backend_items
+            ]
+        all_items.extend(standalone_items)
 
     return CheckReport(
         os_id=os_id,
@@ -1755,6 +1842,37 @@ def _atomic_install_binary(src: Path, dest: Path) -> None:
         raise
 
 
+def _safe_extract_zip(archive: Path, dest: Path) -> None:
+    """安全解压 zip：防路径穿越，并保留 POSIX 权限位与软链（如 awscli-exe）。"""
+    dest_root = dest.resolve()
+    with zipfile.ZipFile(archive, "r") as zf:
+        for info in zf.infolist():
+            member = Path(info.filename)
+            if member.is_absolute() or ".." in member.parts:
+                raise ValueError(f"拒绝不安全 zip 路径: {info.filename}")
+            target = (dest_root / member).resolve()
+            try:
+                target.relative_to(dest_root)
+            except ValueError as exc:
+                raise ValueError(f"zip 路径越界: {info.filename}") from exc
+            unix_mode = info.external_attr >> 16
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if stat.S_ISLNK(unix_mode):
+                link_target = zf.read(info).decode("utf-8")
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(link_target, target)
+            else:
+                with zf.open(info, "r") as src, target.open("wb") as out:
+                    shutil.copyfileobj(src, out)
+                perm = unix_mode & 0o777
+                if perm:
+                    os.chmod(target, perm)
+
+
 def _upgrade_aliyun_archive(item: PackageItem) -> tuple[bool, str]:
     arch_map = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
     os_map = {"Linux": "linux", "Darwin": "macosx"}
@@ -1776,7 +1894,7 @@ def _upgrade_aliyun_archive(item: PackageItem) -> tuple[bool, str]:
         try:
             _download_file(url, archive)
             with tarfile.open(archive, "r:gz") as tf:
-                tf.extractall(tmp)
+                tf.extractall(tmp, filter="data")
             extracted = tmp / "aliyun"
             if not extracted.is_file():
                 return False, "压缩包中未找到 aliyun 二进制"
@@ -1806,8 +1924,7 @@ def _upgrade_ossutil_archive(item: PackageItem) -> tuple[bool, str]:
         archive = tmp / filename
         try:
             _download_file(url, archive)
-            with zipfile.ZipFile(archive, "r") as zf:
-                zf.extractall(tmp)
+            _safe_extract_zip(archive, tmp)
             extracted = tmp / f"ossutil-{version}-{os_name}-{arch}" / "ossutil"
             if not extracted.is_file():
                 return False, "压缩包中未找到 ossutil 二进制"
@@ -1832,8 +1949,7 @@ def _upgrade_aws_linux(item: PackageItem) -> tuple[bool, str]:
         archive = tmp / "awscliv2.zip"
         try:
             _download_file(url, archive)
-            with zipfile.ZipFile(archive, "r") as zf:
-                zf.extractall(tmp)
+            _safe_extract_zip(archive, tmp)
             installer = tmp / "aws" / "install"
             installer.chmod(0o755)
             proc = _run_cmd(
@@ -1896,11 +2012,17 @@ def _upgrade_go_rebuild(item: PackageItem, spec: StandaloneToolSpec) -> tuple[bo
         repo_dir = tmp / spec.bin_name
         try:
             clone_proc = _run_cmd(
-                ["git", "clone", "--depth", "1", spec.git_repo, str(repo_dir)],
+                ["git", "clone", "--depth", "1", "--branch", version, spec.git_repo, str(repo_dir)],
                 timeout=120,
             )
+            if clone_proc.returncode != 0 and raw_version != version:
+                shutil.rmtree(repo_dir, ignore_errors=True)
+                clone_proc = _run_cmd(
+                    ["git", "clone", "--depth", "1", "--branch", raw_version, spec.git_repo, str(repo_dir)],
+                    timeout=120,
+                )
             if clone_proc.returncode != 0:
-                return False, f"git clone 失败: {spec.git_repo}"
+                return False, f"git clone {version} 失败: {spec.git_repo}"
             out_bin = repo_dir / spec.bin_name
             build_error = _build_go_rebuild_binary(repo_dir, out_bin, spec, version)
             if build_error:
@@ -1940,8 +2062,13 @@ def _upgrade_claude_plugins(claude_bin: str) -> tuple[bool, str]:
             m = re.search(r"([A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+)", line)
             if m and m.group(1) not in plugins:
                 plugins.append(m.group(1))
+        failed_plugins: list[str] = []
         for spec in plugins:
-            _run_cmd([claude_bin, "plugin", "update", spec], timeout=60)
+            up = _run_cmd([claude_bin, "plugin", "update", spec], timeout=60)
+            if up.returncode != 0:
+                failed_plugins.append(spec)
+        if failed_plugins:
+            return False, f"claude plugin update 失败: {', '.join(failed_plugins)}"
     except Exception as exc:
         return False, f"claude-plugins 更新失败: {exc}"
     return True, "claude plugins updated"
@@ -2029,10 +2156,12 @@ def run_upgrades(
     items: list[PackageItem],
     *,
     dry_run: bool = False,
+    continue_on_error: bool = False,
 ) -> UpgradeReport:
     """对过滤后的可升级项执行安全升级（dry_run 时只预览）。"""
     upgradable_items = [item for item in items if item.upgradable and item.status in ("outdated", "self-update")]
     results: list[UpgradeResult] = []
+    aborted = False
 
     if dry_run:
         for item in upgradable_items:
@@ -2082,6 +2211,11 @@ def run_upgrades(
                 pass
             # 批量失败时逐个回退，避免单个失败掩盖其他结果
             for item in group:
+                if aborted:
+                    results.append(
+                        UpgradeResult(item.name, "brew", item.current, item.current, "skipped", "fail-fast")
+                    )
+                    continue
                 try:
                     single = _run_cmd(
                         [brew_bin, "upgrade", flag, item.name],
@@ -2096,16 +2230,25 @@ def run_upgrades(
                         results.append(
                             UpgradeResult(item.name, "brew", item.current, item.current, "failed", f"brew upgrade 失败（exit {single.returncode}）")
                         )
+                        if not continue_on_error:
+                            aborted = True
                 except Exception as exc:
                     results.append(
                         UpgradeResult(item.name, "brew", item.current, item.current, "failed", f"brew upgrade 失败: {exc}")
                     )
+                    if not continue_on_error:
+                        aborted = True
 
     # 2. npm 全局包
     npm_targets = [item for item in upgradable_items if item.backend == "npm" and item.name not in NPM_EXCLUDED_PACKAGES and item.name not in NPM_PINNED_PACKAGES]
     npm_any_ok = False
     if npm_targets and npm_bin:
         for item in npm_targets:
+            if aborted:
+                results.append(
+                    UpgradeResult(item.name, "npm", item.current, item.current, "skipped", "fail-fast")
+                )
+                continue
             reg = NPM_PACKAGE_REGISTRIES.get(item.name)
             cmd = [npm_bin, "install", "-g", f"{item.name}@latest"]
             if reg:
@@ -2133,6 +2276,8 @@ def run_upgrades(
                 msg = f"npm install 失败: {exc}"
             if ok:
                 npm_any_ok = True
+            elif not continue_on_error:
+                aborted = True
             results.append(
                 UpgradeResult(
                     name=item.name,
@@ -2152,6 +2297,14 @@ def run_upgrades(
     # 3. standalone 工具
     for item in upgradable_items:
         if item.backend == "standalone":
-            results.append(_upgrade_standalone_item(item))
+            if aborted:
+                results.append(
+                    UpgradeResult(item.name, "standalone", item.current, item.current, "skipped", "fail-fast")
+                )
+                continue
+            res = _upgrade_standalone_item(item)
+            results.append(res)
+            if res.status == "failed" and not continue_on_error:
+                aborted = True
 
     return UpgradeReport(check=report, results=results, dry_run=False)

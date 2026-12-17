@@ -214,10 +214,10 @@ def test_default_fail_fast_blocks_lifecycle_and_recursive_dependents(tmp_home: P
 
 
 def test_runner_uses_initial_validated_dependency_metadata(tmp_home: Path) -> None:
-    runner = (ROOT / "scripts" / "run_plan.sh").read_text(encoding="utf-8")
-    assert "DEPENDENCIES) DEPENDENCIES" in runner
-    assert 'plan_protocol.py" is-blocked' not in runner
-    assert "dependency-failed" in runner
+    executor_src = (ROOT / "src" / "dotf_core" / "executor.py").read_text(encoding="utf-8")
+    assert "dependencies_map" in executor_src
+    assert "is-blocked" not in executor_src
+    assert "dependency-failed" in executor_src
 
 def test_continue_on_error_runs_only_independent_actions(tmp_home: Path, tmp_path: Path) -> None:
     handlers = tmp_path / "handlers"

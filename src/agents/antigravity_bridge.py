@@ -10,6 +10,8 @@ truth; this stage reuses it so `dotf agents -c` covers the bridge too.
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -38,14 +40,35 @@ def _module(root: Path) -> dict:
     return module
 
 
+def _agy_cli_present(home: Path) -> bool:
+    for candidate in (
+        home / ".gemini" / "antigravity" / "bin" / "agy",
+        home / ".local" / "bin" / "agy",
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return True
+    found = shutil.which("agy")
+    if not found:
+        return False
+    found_path = Path(found).expanduser().absolute()
+    # Ignore host user's ~/.local/bin/agy when running against an isolated HOME.
+    if found_path.is_relative_to(home):
+        return True
+    if any(found_path.is_relative_to(prefix) for prefix in (Path("/home"), Path("/Users"))):
+        return False
+    return True
+
+
 def detected(home: Path) -> bool:
     """Antigravity is installed, or we already manage its bridge file.
 
     Without detection the stage would create `~/.gemini/config/` on machines
     that do not run Antigravity at all.
     """
+    home = home.expanduser().absolute()
     return (
-        (home / ".gemini" / "antigravity").is_dir()
+        _agy_cli_present(home)
+        or (home / ".gemini" / "antigravity").is_dir()
         or (home / BRIDGE).exists()
         or (home / BRIDGE).is_symlink()
     )
@@ -97,9 +120,13 @@ def run(
         repo_root=root,
         home=home,
         producer=producer,
+        run_id=os.environ.get("DOTF_RUN_ID") or None,
         on_conflict=policy,
         on_takeover=takeover,
     )
+    if result.drift_backups:
+        pairs = "；".join(f"{target} → {bak}" for target, bak in result.drift_backups)
+        print(f"  warning: 本地改动已备份后覆盖: {pairs}", file=sys.stderr)
     print(
         f"  done antigravity bridge: changed={result.changed} "
         f"pruned={result.pruned} unchanged={result.unchanged}"

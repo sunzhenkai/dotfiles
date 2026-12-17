@@ -65,49 +65,29 @@ init_homebrew() {
     _os_id="arch"
   fi
 
-  # 工具类
-  brew install watch fswatch htop wget curl tree nmap
-
-  # 搜索/编辑
-  brew install bat the_silver_searcher perl universal-ctags
-  brew install fd fzf ripgrep nvim
-
-  # 文档/排版
-  brew install luarocks hunspell tectonic ghostscript
-  brew install poppler imagemagick resvg
-
-  # 文件/媒体
-  brew install yazi ffmpeg sevenzip jq zoxide chafa
-  # pngpaste 仅在 macOS 上可用
+  # 跨平台 CLI 工具（单次批量安装，减少 Ruby 启动与依赖求解开销）
+  # 注：codex/opencode 归各自模块安装；Linux 下基础系统库（curl/wget/pkg-config/imagemagick/bison/flex/xclip）归 system 模块
+  local -a core_pkgs=(
+    watch fswatch htop tree nmap
+    bat the_silver_searcher perl universal-ctags
+    fd fzf ripgrep nvim
+    luarocks hunspell tectonic ghostscript poppler resvg
+    yazi ffmpeg sevenzip jq zoxide chafa
+    mise tmux zsh uv k9s
+    nushell fish starship
+    lazygit gitui
+    openjdk@17
+    gotests
+  )
   if [[ "$_os_id" == "darwin" ]]; then
-    brew install pngpaste
+    core_pkgs+=(wget curl imagemagick pkg-config mysql-client bison flex pngpaste)
   fi
+  brew install "${core_pkgs[@]}"
 
-  # 开发工具
-  brew install mise tmux zsh uv pkg-config mysql-client
-  brew install anomalyco/tap/opencode-v2
-  brew install codex
-  brew install k9s
-  # Linux：tmux-yank 需要系统剪贴板工具（macOS 用自带 pbcopy）
-  if [[ "$_os_id" != "darwin" ]]; then
-    brew install xclip
-  fi
-  # ghostty 仅在 macOS 上可用
+  # ghostty 仅在 macOS 上通过 cask 安装
   if [[ "$_os_id" == "darwin" ]]; then
     brew install --cask ghostty
   fi
-
-  # Shell
-  brew install nushell fish starship
-
-  # Git
-  brew install lazygit gitui
-
-  # Java
-  brew install openjdk@17 bison flex
-
-  # Go (NOTE: Go 本体通过 mise 安装)
-  brew install gotests
 
   echo "Homebrew 软件包安装完成！"
 }

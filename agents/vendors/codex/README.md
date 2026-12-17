@@ -61,12 +61,6 @@ dotf codex -c
 dotf codex -c
 ```
 
-或者直接运行：
-
-```bash
-bash scripts/lib/dispatch_config.sh codex
-```
-
 ## 使用
 
 ```bash

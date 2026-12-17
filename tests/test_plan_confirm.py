@@ -175,14 +175,13 @@ def test_confirm_prompt_on_tty_while_stdout_captured() -> None:
 
 
 def test_run_plan_exports_dotf_yes_only_with_yes_flag() -> None:
-    text = RUN_PLAN.read_text(encoding="utf-8")
-    assert "export DOTF_YES=1" in text
-    plan_confirm = text.split("按计划执行?")[0]
-    assert "export DOTF_YES" not in plan_confirm
+    executor_src = (ROOT / "src" / "dotf_core" / "executor.py").read_text(encoding="utf-8")
+    assert 'env["DOTF_YES"] = "1"' in executor_src
     assert re.search(
-        r'if \[ "\$ASSUME_YES" -eq 1 \]; then\s*\n\s*export DOTF_YES=1',
-        text,
+        r'if assume_yes:\s*\n\s*env\["DOTF_YES"\] = "1"',
+        executor_src,
     )
+    assert "按计划执行?" in executor_src
 
 
 def test_system_keeps_side_effect_confirms_only() -> None:
@@ -213,13 +212,13 @@ def test_plan_y_does_not_set_dotf_yes_for_handlers(tmp_home: Path, tmp_path: Pat
     mod = handlers / "probe"
     mod.mkdir(parents=True)
     install = mod / "install.sh"
+    probe_env = tmp_path / "probe.env"
     install.write_text(
         textwrap.dedent(
-            """\
+            f"""\
             #!/usr/bin/env bash
-            echo "DOTF_YES=${DOTF_YES:-}"
-            echo "ASSUME_YES=${ASSUME_YES:-}"
-            dotf_result_changed "probed"
+            printf 'DOTF_YES=%s\\nASSUME_YES=%s\\n' "${{DOTF_YES:-}}" "${{ASSUME_YES:-}}" > "{probe_env}"
+            dotf_result_changed "DOTF_YES=${{DOTF_YES:-}} ASSUME_YES=${{ASSUME_YES:-}}"
             """
         ),
         encoding="utf-8",
@@ -244,9 +243,13 @@ def test_plan_y_does_not_set_dotf_yes_for_handlers(tmp_home: Path, tmp_path: Pat
     out = _pty_run(
         script, feed=b"y\n", feed_when="按计划执行", env=full_env, timeout=15.0
     )
+    recorded = probe_env.read_text(encoding="utf-8")
+    assert "DOTF_YES=\n" in recorded
+    assert "ASSUME_YES=\n" in recorded
     assert "DOTF_YES=" in out
     assert "DOTF_YES=1" not in out
     # 终端下 RESULT 行不再外泄，动作结果只看汇总。
+    assert "RESULT\t" not in out
     assert "probe/install" in out
 
 

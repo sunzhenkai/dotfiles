@@ -129,7 +129,7 @@ def test_dotf_skip_if_bin_mise_shim(tmp_home: Path) -> None:
 def test_doctor_l0_pi_stale_and_active_mise_shim(tmp_home: Path) -> None:
     stale_env = _setup_mise_env(tmp_home, active_real=None, with_mise=True)
     r_stale = subprocess.run(
-        ["bash", str(ROOT / "scripts" / "lib" / "dispatch_doctor.sh"), "pi"],
+        ["bash", str(ROOT / "bin" / "dotf"), "pi", "-d"],
         capture_output=True,
         text=True,
         env=stale_env,
@@ -143,7 +143,7 @@ def test_doctor_l0_pi_stale_and_active_mise_shim(tmp_home: Path) -> None:
     real_pi = _make_exec(tmp_home / ".local" / "share" / "mise" / "installs" / "node" / "24.22.1" / "bin" / "pi")
     active_env = _setup_mise_env(tmp_home, active_real=real_pi, with_mise=True)
     r_active = subprocess.run(
-        ["bash", str(ROOT / "scripts" / "lib" / "dispatch_doctor.sh"), "pi"],
+        ["bash", str(ROOT / "bin" / "dotf"), "pi", "-d"],
         capture_output=True,
         text=True,
         env=active_env,

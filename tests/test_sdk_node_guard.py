@@ -207,7 +207,7 @@ exit 1
     env["PATH"] = f"{shims_dir}:{tools_dir}:/usr/bin:/bin"
 
     r_fail = subprocess.run(
-        ["bash", str(ROOT / "scripts" / "lib" / "dispatch_doctor.sh"), "sdk", "--deep"],
+        ["bash", str(ROOT / "bin" / "dotf"), "sdk", "-d", "--deep"],
         capture_output=True,
         text=True,
         env=env,

@@ -121,6 +121,8 @@ config.inactive_pane_hsb = {
 config.leader = { key = "a", mods = "CTRL" }
 
 config.keys = {
+	-- Double Ctrl+A sends literal Ctrl+A to the running program
+	{ key = "a", mods = "LEADER|CTRL", action = act.SendKey({ key = "a", mods = "CTRL" }) },
 	{ key = "c", mods = "LEADER", action = wezterm.action.ActivateCommandPalette },
 	-- scroll
 	{ key = "[", mods = "LEADER", action = act.ScrollByPage(-0.5) },
@@ -155,10 +157,23 @@ config.keys = {
 			timeout_milliseconds = 1000,
 		}),
 	},
-	{ key = "h", mods = "LEADER", action = act.ActivatePaneDirection("Left") },
-	{ key = "l", mods = "LEADER", action = act.ActivatePaneDirection("Right") },
+	-- Tabs (h/l) + vertical pane navigation (j/k), aligned with Kitty; use LEADER+p for 4-way pane nav
+	{ key = "h", mods = "LEADER", action = act.ActivateTabRelative(-1) },
+	{ key = "l", mods = "LEADER", action = act.ActivateTabRelative(1) },
 	{ key = "k", mods = "LEADER", action = act.ActivatePaneDirection("Up") },
 	{ key = "j", mods = "LEADER", action = act.ActivatePaneDirection("Down") },
+	{ key = "t", mods = "LEADER", action = act.SpawnTab("CurrentPaneDomain") },
+	{ key = "x", mods = "LEADER", action = act.CloseCurrentPane({ confirm = true }) },
+	{ key = "f", mods = "LEADER", action = act.ToggleFullScreen },
+	{ key = "1", mods = "LEADER", action = act.ActivateTab(0) },
+	{ key = "2", mods = "LEADER", action = act.ActivateTab(1) },
+	{ key = "3", mods = "LEADER", action = act.ActivateTab(2) },
+	{ key = "4", mods = "LEADER", action = act.ActivateTab(3) },
+	{ key = "5", mods = "LEADER", action = act.ActivateTab(4) },
+	{ key = "6", mods = "LEADER", action = act.ActivateTab(5) },
+	{ key = "7", mods = "LEADER", action = act.ActivateTab(6) },
+	{ key = "8", mods = "LEADER", action = act.ActivateTab(7) },
+	{ key = "9", mods = "LEADER", action = act.ActivateTab(8) },
 }
 config.key_tables = {
 	resize = {

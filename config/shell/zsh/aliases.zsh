@@ -2,7 +2,9 @@
 # You can add your custom aliases here
 
 # Editor
-alias vim='nvim'
+if command -v nvim >/dev/null 2>&1; then
+  alias vim='nvim'
+fi
 
 # Zellij
 alias zlj='zellij'
@@ -27,7 +29,11 @@ fi
 # alias gs='git status'
 # alias gp='git push'
 
-alias ll='ls -lGh'
+if [[ "$OSTYPE" == darwin* ]]; then
+  alias ll='ls -lGh'
+else
+  alias ll='ls -lh --color=auto'
+fi
 alias py3='python3'
 
 # git alias
@@ -72,8 +78,20 @@ alias gmm='git merge main'
 alias gfmm='git fetch origin main:main'
 alias gsmu='git submodule update --init'
 alias gtgs='git fetch --tags && git tag --sort=-creatordate --list | head -n 10'
-function gptg() { git tag $1 && git push origin $1 ; }
-function gpm() { git add . && git commit -m "$1" && git push ; }
+function gptg() {
+  if [[ -z "${1:-}" ]]; then
+    echo "Usage: gptg <tag>" >&2
+    return 1
+  fi
+  git tag "$1" && git push origin "$1"
+}
+function gpm() {
+  if [[ -z "${1:-}" ]]; then
+    echo "Usage: gpm <message>" >&2
+    return 1
+  fi
+  git add . && git commit -m "$1" && git push
+}
 
 ## docker
 # delete container
@@ -105,8 +123,7 @@ alias qodercn='qoder --yolo'
 alias cca='claude --permission-mode auto'
 alias ccp='claude --permission-mode bypassPermissions'
 
-# grok
-alias grok='grok --permission-mode auto'
+# grok（permission_mode = "auto" 已由 ~/.grok/config.toml 托管，不再用 alias 注入避免干扰 --help/--version）
 
 # others
 alias rmf='rm -f'

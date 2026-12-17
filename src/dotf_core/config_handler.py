@@ -160,28 +160,35 @@ def _drift_backup_warning(drift_backups: tuple[tuple[str, Path], ...] | list[tup
     return f"warning: 本地改动已备份后覆盖（--on-conflict=block 可改为拒绝）: {pairs}"
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    if not args.home:
-        raise SystemExit("HOME is required")
-    repo = Path(args.repo_root).absolute()
-    module = _load_registry_module(repo, args.module)
+def run_config(
+    module_name: str,
+    *,
+    repo_root: Path,
+    home: str,
+    state_home: str | None = None,
+    run_id: str | None = None,
+) -> tuple[str, list[str]]:
+    """Run declarative config deployment in-process; returns (status, warning_lines)."""
+    repo = Path(repo_root).absolute()
+    module = _load_registry_module(repo, module_name)
     entries: list[tuple[Any, Any]] = []
-    for config_id, declaration in declarations_from_registry(module, repo_root=repo, home=args.home):
+    for config_id, declaration in declarations_from_registry(module, repo_root=repo, home=home):
         producer = (
-            producer_for(args.module, repo_root=repo, home=args.home, config_id=config_id)
+            producer_for(module_name, repo_root=repo, home=home, config_id=config_id)
             if declaration.strategy in {"merge", "render"}
             else None
         )
         entries.append((declaration, producer))
+
+    on_conflict = _on_conflict_from_env()
 
     def compile_plans(on_takeover: OnTakeover) -> list[ConfigPlan]:
         return [
             compile_config_plan(
                 module,
                 repo_root=repo,
-                home=args.home,
-                state_home=args.state_home,
+                home=home,
+                state_home=state_home,
                 producer=producer,
                 on_takeover=on_takeover,
                 on_conflict=on_conflict,
@@ -190,69 +197,86 @@ def main(argv: list[str] | None = None) -> int:
             for declaration, producer in entries
         ]
 
-    try:
-        on_conflict = _on_conflict_from_env()
-        explicit_takeover = _on_takeover_from_env()
-        if explicit_takeover is not None:
-            on_takeover = explicit_takeover
-            plans = compile_plans(on_takeover)
-        else:
-            plans = compile_plans("skip")
-            backup_plans_cache: list[ConfigPlan] | None = None
+    explicit_takeover = _on_takeover_from_env()
+    if explicit_takeover is not None:
+        on_takeover = explicit_takeover
+        plans = compile_plans(on_takeover)
+    else:
+        plans = compile_plans("skip")
+        backup_plans_cache: list[ConfigPlan] | None = None
 
-            def compile_backups_once() -> list[ConfigPlan]:
-                nonlocal backup_plans_cache
-                if backup_plans_cache is None:
-                    backup_plans_cache = compile_plans("backup")
-                return backup_plans_cache
+        def compile_backups_once() -> list[ConfigPlan]:
+            nonlocal backup_plans_cache
+            if backup_plans_cache is None:
+                backup_plans_cache = compile_plans("backup")
+            return backup_plans_cache
 
-            on_takeover = _decide_takeover_many(
-                plans, compile_backups=compile_backups_once
+        on_takeover = _decide_takeover_many(
+            plans, compile_backups=compile_backups_once
+        )
+        if on_takeover == "backup":
+            plans = compile_backups_once()
+
+    results: list[ConfigApplyResult] = []
+    manifest_dirty = False
+    for (declaration, producer), plan in zip(entries, plans):
+        if not manifest_dirty:
+            res = apply_config_plan(
+                plan,
+                repo_root=repo,
+                home=home,
+                state_home=state_home,
+                run_id=run_id,
             )
-            if on_takeover == "backup":
-                plans = compile_backups_once()
+            if plan.status != "unchanged":
+                manifest_dirty = True
+        else:
+            res = deploy_config(
+                module,
+                repo_root=repo,
+                home=home,
+                state_home=state_home,
+                producer=producer,
+                run_id=run_id,
+                on_takeover=on_takeover,
+                on_conflict=on_conflict,
+                declaration=declaration,
+            )
+        results.append(res)
 
-        results: list[ConfigApplyResult] = []
-        manifest_dirty = False
-        for (declaration, producer), plan in zip(entries, plans):
-            if not manifest_dirty:
-                res = apply_config_plan(
-                    plan,
-                    repo_root=repo,
-                    home=args.home,
-                    state_home=args.state_home,
-                    run_id=args.run_id,
-                )
-                if plan.status != "unchanged":
-                    manifest_dirty = True
-            else:
-                res = deploy_config(
-                    module,
-                    repo_root=repo,
-                    home=args.home,
-                    state_home=args.state_home,
-                    producer=producer,
-                    run_id=args.run_id,
-                    on_takeover=on_takeover,
-                    on_conflict=on_conflict,
-                    declaration=declaration,
-                )
-            results.append(res)
+    warnings: list[str] = []
+    all_drift_backups = [pair for res in results for pair in res.drift_backups]
+    drift_warning = _drift_backup_warning(all_drift_backups, home)
+    if drift_warning:
+        warnings.append(drift_warning)
+    for plan in plans:
+        for target in _preserved_targets(plan):
+            warnings.append(
+                "warning: 保留不再托管的目标（本地有改动或类型不安全，未删除）: "
+                + _display_path(target, home)
+            )
+    status = "changed" if any(res.status == "changed" for res in results) else "unchanged"
+    return status, warnings
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if not args.home:
+        raise SystemExit("HOME is required")
+    try:
+        status, warnings = run_config(
+            args.module,
+            repo_root=Path(args.repo_root),
+            home=args.home,
+            state_home=args.state_home,
+            run_id=args.run_id,
+        )
     except (ConfigDeployError, SchemaError, OSError, ValueError) as exc:
         print(f"config deploy failed: {exc}", file=sys.stderr)
         return 1
-    all_drift_backups = [pair for res in results for pair in res.drift_backups]
-    drift_warning = _drift_backup_warning(all_drift_backups, args.home)
-    if drift_warning:
-        print(drift_warning, file=sys.stderr)
-    for plan in plans:
-        for target in _preserved_targets(plan):
-            print(
-                "warning: 保留不再托管的目标（本地有改动或类型不安全，未删除）: "
-                + _display_path(target, args.home),
-                file=sys.stderr,
-            )
-    print("changed" if any(res.status == "changed" for res in results) else "unchanged")
+    for line in warnings:
+        print(line, file=sys.stderr)
+    print(status)
     return 0
 
 

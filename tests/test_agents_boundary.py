@@ -118,18 +118,15 @@ def test_grok_install_plan_is_solo() -> None:
 
 
 def test_single_tool_config_source_has_no_sync_call() -> None:
-    text = (ROOT / "scripts" / "lib" / "dispatch_config.sh").read_text(encoding="utf-8")
-    # install_grok / install_cursor 等函数体内不应再调用 sync
-    assert "sync_agents grok" not in text
-    assert "sync_agents cursor" not in text
-    assert "sync_agents kiro" not in text
-    assert "sync_agents codex" not in text
-    assert "sync_agents opencode" not in text
-    assert "sync_agents kimi-code" not in text
-    assert "sync_agents pi" not in text
-    assert "sync_agents zcode" not in text
-    # 聚合入口仍保留
-    assert "sync_agents all" in text or "sync_agents()" in text
+    single_tools = ("grok", "cursor", "codex", "opencode", "kimi-code", "pi", "zcode")
+    for tool in single_tools:
+        cfg = ROOT / "scripts" / "modules" / tool / "config.sh"
+        if cfg.is_file():
+            text = cfg.read_text(encoding="utf-8")
+            assert "sync.sh" not in text and "sync_all" not in text, tool
+    # 聚合入口仍保留在 agents/config.sh
+    agents_cfg = (ROOT / "scripts" / "modules" / "agents" / "config.sh").read_text(encoding="utf-8")
+    assert "sync.sh" in agents_cfg
 
 
 def test_sync_dry_run_idempotent(tmp_home: Path) -> None:

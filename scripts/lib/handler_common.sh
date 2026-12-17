@@ -20,20 +20,94 @@ dotf_handler_init() {
   fi
 }
 
-# 若 bin 已在 PATH 或 ~/.local/bin 且真实可执行，返回 unchanged
-# 用法: dotf_skip_if_bin <bin_name> → 0=应跳过并已 emit，1=继续安装
+# 把存在的目录无重复地前置到 PATH
+dotf_prepend_path() {
+  local d
+  for d in "$@"; do
+    if [ -n "$d" ] && [ -d "$d" ]; then
+      case ":$PATH:" in
+      *":$d:"*) ;;
+      *) export PATH="$d:$PATH" ;;
+      esac
+    fi
+  done
+}
+
+# 统一 npm 全局包安装（支持镜像回退官方源，并自动执行 mise reshim）
+# 用法: dotf_npm_install_global <pkg_spec> [--registry <url>] [--fallback-official]
+dotf_npm_install_global() {
+  local spec="$1"
+  shift
+  local registry="" fallback=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --registry)
+      shift
+      registry="${1:-}"
+      ;;
+    --fallback-official)
+      fallback=1
+      ;;
+    esac
+    shift
+  done
+
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "✗ 需要 Node.js/npm；请先运行: dotf sdk -i" >&2
+    return 1
+  fi
+
+  local -a cmd=(npm install -g "$spec")
+  if [ -n "$registry" ]; then
+    cmd+=(--registry="$registry")
+  fi
+  if ! "${cmd[@]}"; then
+    if [ "$fallback" -eq 1 ] && [ -z "$registry" ]; then
+      echo "  当前镜像源失败，回退官方源重试: $spec"
+      npm install -g "$spec" --registry=https://registry.npmjs.org || return 1
+    else
+      return 1
+    fi
+  fi
+
+  if command -v mise >/dev/null 2>&1; then
+    mise reshim >/dev/null 2>&1 || true
+  fi
+  local prefix
+  prefix="$(npm prefix -g 2>/dev/null || true)"
+  if [ -n "$prefix" ]; then
+    dotf_prepend_path "$prefix/bin"
+  fi
+  return 0
+}
+
+# 若 bin 已在 PATH、~/.local/bin 或指定 extra_dirs 中且真实可执行，返回 unchanged
+# 用法: dotf_skip_if_bin <bin_name> [extra_dir...] → 0=应跳过并已 emit，1=继续安装
 #
 # 注意：仅 [ -x ] / command -v 不够 —— 悬空 symlink（link 存在但 target 缺失）
 # 在部分 shell 里会让 [ -x ] 仍为真，导致二进制实际丢失却误报已装。
 # 必须解析到真实路径后检查文件存在并可执行。
 dotf_skip_if_bin() {
   local bin_name="$1"
+  shift
+  local d candidate
   local local_path="${HOME}/.local/bin/${bin_name}"
 
+  if [ $# -gt 0 ]; then
+    dotf_prepend_path "$@"
+  fi
   if dotf_resolve_bin "$bin_name" >/dev/null; then
     dotf_result_unchanged "${bin_name} already installed"
     return 0
   fi
+  for d in "${HOME}/.local/bin" "$@"; do
+    [ -n "$d" ] || continue
+    candidate="${d%/}/${bin_name}"
+    if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+      dotf_result_unchanged "${bin_name} already installed"
+      return 0
+    fi
+  done
   if [ -f "$local_path" ] && [ -x "$local_path" ]; then
     dotf_result_unchanged "${bin_name} already installed"
     return 0
@@ -121,10 +195,4 @@ dotf_registry_config() {
     return 1
     ;;
   esac
-}
-
-# Compatibility name retained while module wrappers migrate; behavior is now
-# registry-driven and no longer implies a symlink strategy.
-dotf_registry_symlink_config() {
-  dotf_registry_config "$@"
 }

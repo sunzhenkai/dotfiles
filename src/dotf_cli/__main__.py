@@ -198,7 +198,7 @@ def _dispatch(ctx: Ctx, args: list[str]) -> int:
             print(HELP_TEXT)
             return 0
         elif a in ("--strict",):
-            config_extra.append(a)
+            flag_error("错误: --strict 已移除，请改用 --on-conflict=block --takeover=skip")
         elif a in ("--uninstall", "--deconfig"):
             if do_i or do_c or do_d:
                 flag_error(f"错误: {a} 不能与 -i/-c/-d 组合成新字母串")
@@ -330,10 +330,7 @@ def _dispatch(ctx: Ctx, args: list[str]) -> int:
         only_agents = all(m == "agents" for m in selected)
         if not only_agents:
             agents_only = any(
-                x in (
-                    "--strict",
-                    "--deep", "--fail-on", "--tool",
-                )
+                x in ("--fail-on", "--tool")
                 for x in config_extra + doctor_extra
             )
             if agents_only:

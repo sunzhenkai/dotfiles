@@ -208,16 +208,10 @@ def test_codex_config_reads_external_overlay_only(tmp_home: Path) -> None:
         _doc(codex={"local_toml": '[projects."/external/work"]\ntrust_level = "trusted"\n'}),
     )
     env = os.environ.copy()
+    env["HOME"] = str(tmp_home)
     env["DOTFILES_ROOT"] = str(ROOT)
-    script = r'''
-set -euo pipefail
-source "$DOTFILES_ROOT/scripts/lib/config_safe.sh"
-source "$DOTFILES_ROOT/scripts/lib/registry.sh"
-source "$DOTFILES_ROOT/scripts/lib/dispatch_config.sh"
-install_codex
-'''
     result = subprocess.run(
-        ["bash", "-c", script],
+        ["bash", str(ROOT / "bin" / "dotf"), "codex", "-c", "--yes"],
         capture_output=True,
         text=True,
         env=env,

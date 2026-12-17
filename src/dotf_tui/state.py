@@ -169,6 +169,48 @@ def _manifest_status_for_module(
     return "unchanged"
 
 
+def _audit_config_drift(
+    mod: dict,
+    *,
+    root: Path,
+    home: Path,
+    state_home: Path | None,
+    manifest_status: str,
+) -> str:
+    """Fuse manifest target check with declarative config_audit so repo-source edits surface."""
+    name = str(mod["name"])
+    if name == "agents":
+        try:
+            from managed_status import inspect_agents_manifest
+
+            return inspect_agents_manifest(home=home, state_home=state_home).status
+        except Exception:
+            return manifest_status
+
+    try:
+        from dotf_core import config_audit
+
+        audit = config_audit.audit_module(
+            mod,
+            repo_root=root,
+            home=home,
+            state_home=state_home,
+            include_absent=False,
+        )
+    except Exception:
+        return manifest_status
+
+    if audit.status == "skipped":
+        return manifest_status
+    if audit.status in {"conflict", "migration"}:
+        return "conflict"
+    if audit.status == "changed":
+        return "changed"
+    if audit.status == "unchanged":
+        return manifest_status if manifest_status in {"conflict", "permission"} else "unchanged"
+    return manifest_status
+
+
 def load_modules(root: Path, *, state_home: Path | None = None) -> list[ModuleRow]:
     """Build a module row for every applicable module.
 
@@ -179,6 +221,7 @@ def load_modules(root: Path, *, state_home: Path | None = None) -> list[ModuleRo
     registry = mods.load_registry()
     os_id = mods.detect_os()
     records = modules_state.load_state(state_home=state_home)
+    home = Path(os.environ.get("HOME", str(Path.home()))).expanduser().absolute()
     manifest_path = dotf_state_dir(state_home=state_home) / "config-manifest.json"
 
     rows: list[ModuleRow] = []
@@ -202,7 +245,17 @@ def load_modules(root: Path, *, state_home: Path | None = None) -> list[ModuleRo
         configured = bool(record and record.configured)
         installed_unknown = record is None
         configured_unknown = record is None
-        drift = _manifest_status_for_module(name, manifest_path, owner_prefix="config")
+        if mods.has_config(mod):
+            manifest_status = _manifest_status_for_module(name, manifest_path, owner_prefix="config")
+            drift = _audit_config_drift(
+                mod,
+                root=root,
+                home=home,
+                state_home=state_home,
+                manifest_status=manifest_status,
+            )
+        else:
+            drift = "unchanged"
 
         rows.append(
             ModuleRow(
@@ -271,7 +324,7 @@ def load_skills(root: Path) -> list[SkillRow]:
     except Exception:
         desired = frozenset()
     rows: list[SkillRow] = []
-    for skill_id in sorted(item for item in listed if not item.startswith("openspec-")):
+    for skill_id in sorted(item for item in listed if item != "openspec" and not item.startswith("openspec-")):
         in_desired = skill_id in desired
         source: Literal["desired", "available", "disabled"] = "desired" if in_desired else "available"
         rows.append(SkillRow(skill_id=skill_id, source=source, in_desired=in_desired))

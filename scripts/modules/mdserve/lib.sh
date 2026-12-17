@@ -4,5 +4,5 @@
 source "$SCRIPT_DIR/scripts/lib/helpers.sh"
 
 install_mdserve_binary() {
-  install_go_binary "mdserve" "git@github.com:sunzhenkai/mdserve.git"
+  install_go_binary "mdserve" "https://github.com/sunzhenkai/mdserve.git"
 }

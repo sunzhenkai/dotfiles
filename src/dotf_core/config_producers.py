@@ -77,13 +77,21 @@ def _preserve_single(context: ProducerContext) -> ProducedContent:
 
 
 def _plugin_entry_identity(entry: Any) -> str:
-    """Stable identity so the same plugin declared twice merges to one entry."""
+    """Stable identity so the same plugin (even across @version bumps) merges to one entry."""
     if isinstance(entry, str):
+        # Strip @version suffix while preserving @scope/pkg prefix (e.g. @scope/pkg@1.2 -> @scope/pkg).
+        if entry.startswith("@"):
+            slash = entry.find("/")
+            if slash != -1:
+                at = entry.find("@", slash + 1)
+                return entry[:at] if at != -1 else entry
+        elif "@" in entry:
+            return entry.split("@", 1)[0]
         return entry
     if isinstance(entry, Mapping):
         package = entry.get("package")
         if isinstance(package, str):
-            return f"package:{package}"
+            return f"package:{_plugin_entry_identity(package)}"
     return json.dumps(entry, sort_keys=True, ensure_ascii=False)
 
 
@@ -424,22 +432,32 @@ def _trim_trailing_trivia(lines: list[str]) -> list[str]:
     return trimmed
 
 
-def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
-    """Preserve unmanaged top-level keys, extra table keys, and unmanaged tables."""
+def _merge_toml_preserve_unmanaged(
+    managed: str,
+    actual: str,
+    *,
+    dedupe_projects: bool = False,
+) -> str:
+    """Merge managed TOML text while preserving unmanaged top-level keys, subtables, and extra keys."""
     managed_doc = tomllib.loads(managed)
+    m_top, m_sections = _split_toml_sections(managed)
+    managed_section_paths = {
+        path for header, _ in m_sections if (path := _toml_table_path(header)) is not None
+    }
+
     actual_top, actual_sections = _split_toml_sections(actual)
+    extra_top: list[str] = [
+        raw_stmt
+        for key, raw_stmt in _extract_toml_statements(actual_top)
+        if key not in managed_doc
+    ]
 
-    # 1. Unmanaged top-level keys -> insert before first table in managed
-    extra_top: list[str] = []
-    for key, raw_stmt in _extract_toml_statements(actual_top):
-        if key not in managed_doc:
-            extra_top.append(raw_stmt)
-
-    # 2. Extra keys in managed single-level tables (excluding projects) & unmanaged tables
-    extra_table_stmts: dict[str, list[str]] = {}
+    extra_table_stmts: dict[tuple[str, ...], list[str]] = {}
     extra_blocks: list[str] = []
-    managed_projects = set(
-        str(k) for k in (managed_doc.get("projects") or {}) if isinstance(managed_doc.get("projects"), dict)
+    managed_projects = (
+        {str(k) for k in (managed_doc.get("projects") or {}) if isinstance(managed_doc.get("projects"), dict)}
+        if dedupe_projects
+        else set()
     )
 
     for header, body in actual_sections:
@@ -455,7 +473,7 @@ def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
             continue
 
         top_key = next(iter(parsed))
-        if top_key == "projects":
+        if dedupe_projects and top_key == "projects":
             proj_keys = _codex_project_keys(block)
             if not proj_keys or proj_keys <= managed_projects:
                 continue
@@ -463,36 +481,23 @@ def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
             managed_projects |= proj_keys
             continue
 
-        if top_key not in managed_doc:
+        path = _toml_table_path(header)
+        managed_table = _lookup_toml_table(managed_doc, path) if path else None
+        if managed_table is None:
             extra_blocks.append(block)
             continue
 
-        # top_key is in managed_doc: check if it's a single-level table or a subtable
-        top_val = parsed[top_key]
-        managed_val = managed_doc[top_key]
-        if not isinstance(top_val, dict) or not isinstance(managed_val, dict):
-            continue
+        missing_stmts = [
+            raw_stmt
+            for k, raw_stmt in _extract_toml_statements(clean_body)
+            if k not in managed_table
+        ]
+        if missing_stmts:
+            if path in managed_section_paths:
+                extra_table_stmts.setdefault(path, []).extend(missing_stmts)
+            else:
+                extra_blocks.append(header + "".join(missing_stmts))
 
-        # Detect subtable like [root.sub] by checking header dot depth outside quotes
-        header_inner = _strip_toml_comment(header).strip().strip("[]").strip()
-        is_subtable = "." in header_inner and not (
-            header_inner.startswith(('"', "'")) and header_inner.endswith(('"', "'"))
-        )
-        if is_subtable:
-            sub_keys = set(top_val.keys())
-            if not (sub_keys <= set(managed_val.keys())):
-                extra_blocks.append(block)
-        else:
-            missing_stmts = [
-                raw_stmt
-                for k, raw_stmt in _extract_toml_statements(clean_body)
-                if k not in managed_val
-            ]
-            if missing_stmts:
-                extra_table_stmts.setdefault(top_key, []).extend(missing_stmts)
-
-    # Assemble managed text with extra_top and extra_table_stmts
-    m_top, m_sections = _split_toml_sections(managed)
     out_parts: list[str] = []
     if extra_top:
         top_text = "".join(m_top).rstrip("\n")
@@ -505,14 +510,9 @@ def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
         out_parts.append("".join(m_top))
 
     for idx, (header, body) in enumerate(m_sections):
+        sec_path = _toml_table_path(header)
         sec_text = header + "".join(body)
-        try:
-            sec_parsed = tomllib.loads(sec_text)
-        except tomllib.TOMLDecodeError:
-            sec_parsed = {}
-        sec_key = next(iter(sec_parsed)) if sec_parsed else None
-        if sec_key and sec_key in extra_table_stmts:
-            # Insert before trailing blank lines of this section
+        if sec_path and sec_path in extra_table_stmts:
             body_trimmed = list(body)
             trailing_blanks: list[str] = []
             while body_trimmed and not body_trimmed[-1].strip():
@@ -520,7 +520,7 @@ def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
             sec_text = header + "".join(body_trimmed)
             if not sec_text.endswith("\n"):
                 sec_text += "\n"
-            sec_text += "".join(extra_table_stmts[sec_key]) + "".join(trailing_blanks)
+            sec_text += "".join(extra_table_stmts[sec_path]) + "".join(trailing_blanks)
             if idx + 1 < len(m_sections) and not trailing_blanks:
                 sec_text += "\n"
         out_parts.append(sec_text)
@@ -535,6 +535,11 @@ def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
 
     tomllib.loads(assembled)
     return assembled
+
+
+def _codex_harvest_unmanaged(managed: str, actual: str) -> str:
+    """Preserve unmanaged top-level keys, extra table/subtable keys, and unmanaged tables."""
+    return _merge_toml_preserve_unmanaged(managed, actual, dedupe_projects=True)
 
 
 def codex_merge(
@@ -791,87 +796,7 @@ def grok_config_merge(managed: str, actual: str | None = None) -> str:
     actual_doc = tomllib.loads(actual)
     if _toml_subset_matches(managed_doc, actual_doc):
         return actual
-
-    m_top, m_sections = _split_toml_sections(managed)
-    managed_section_paths = {
-        path for header, _ in m_sections if (path := _toml_table_path(header)) is not None
-    }
-
-    actual_top, actual_sections = _split_toml_sections(actual)
-    extra_top: list[str] = [
-        raw_stmt
-        for key, raw_stmt in _extract_toml_statements(actual_top)
-        if key not in managed_doc
-    ]
-
-    extra_table_stmts: dict[tuple[str, ...], list[str]] = {}
-    extra_blocks: list[str] = []
-    for header, body in actual_sections:
-        clean_body = _trim_trailing_trivia(body)
-        block = header + "".join(clean_body)
-        if not block.endswith("\n"):
-            block += "\n"
-        try:
-            parsed = tomllib.loads(block)
-        except tomllib.TOMLDecodeError:
-            continue
-        if not parsed:
-            continue
-
-        path = _toml_table_path(header)
-        managed_table = _lookup_toml_table(managed_doc, path) if path else None
-        if managed_table is None:
-            extra_blocks.append(block)
-            continue
-
-        missing_stmts = [
-            raw_stmt
-            for k, raw_stmt in _extract_toml_statements(clean_body)
-            if k not in managed_table
-        ]
-        if missing_stmts:
-            if path in managed_section_paths:
-                extra_table_stmts.setdefault(path, []).extend(missing_stmts)
-            else:
-                extra_blocks.append(header + "".join(missing_stmts))
-
-    out_parts: list[str] = []
-    if extra_top:
-        top_text = "".join(m_top).rstrip("\n")
-        if top_text:
-            out_parts.append(top_text + "\n")
-        out_parts.append("".join(extra_top))
-        if m_sections:
-            out_parts.append("\n")
-    else:
-        out_parts.append("".join(m_top))
-
-    for idx, (header, body) in enumerate(m_sections):
-        sec_path = _toml_table_path(header)
-        sec_text = header + "".join(body)
-        if sec_path and sec_path in extra_table_stmts:
-            body_trimmed = list(body)
-            trailing_blanks: list[str] = []
-            while body_trimmed and not body_trimmed[-1].strip():
-                trailing_blanks.insert(0, body_trimmed.pop())
-            sec_text = header + "".join(body_trimmed)
-            if not sec_text.endswith("\n"):
-                sec_text += "\n"
-            sec_text += "".join(extra_table_stmts[sec_path]) + "".join(trailing_blanks)
-            if idx + 1 < len(m_sections) and not trailing_blanks:
-                sec_text += "\n"
-        out_parts.append(sec_text)
-
-    assembled = "".join(out_parts)
-    if extra_blocks:
-        if assembled and not assembled.endswith("\n"):
-            assembled += "\n"
-        if assembled and not assembled.endswith("\n\n"):
-            assembled += "\n"
-        assembled += "\n".join(b.rstrip("\n") for b in extra_blocks) + "\n"
-
-    tomllib.loads(assembled)
-    return assembled
+    return _merge_toml_preserve_unmanaged(managed, actual, dedupe_projects=False)
 
 
 def _grok_factory():

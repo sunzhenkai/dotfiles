@@ -18,19 +18,13 @@ echo "==> bash version ($BASH_BIN)"
 echo "==> bash -n syntax"
 "$BASH_BIN" -n bin/dotf
 "$BASH_BIN" -n scripts/lib/registry.sh
-"$BASH_BIN" -n scripts/lib/dispatch_install.sh
-"$BASH_BIN" -n scripts/lib/dispatch_config.sh
-"$BASH_BIN" -n scripts/lib/dispatch_doctor.sh
 "$BASH_BIN" -n scripts/bootstrap.sh
 "$BASH_BIN" -n scripts/run_plan.sh
 "$BASH_BIN" -n scripts/lib/result.sh
-"$BASH_BIN" -n scripts/lib/runner.sh
-"$BASH_BIN" -n scripts/lib/compat_adapter.sh
 "$BASH_BIN" -n scripts/lib/config_safe.sh
 "$BASH_BIN" -n scripts/lib/bin_resolve.sh
 "$BASH_BIN" -n scripts/lib/handler_common.sh
 "$BASH_BIN" -n scripts/lib/doctor_l0.sh
-"$BASH_BIN" -n scripts/lib/doctor_run.sh
 "$BASH_BIN" -n scripts/ci/smoke-linux.sh
 "$BASH_BIN" -n scripts/ci/bash32-check.sh
 "$BASH_BIN" -n scripts/ci/shellcheck-first-party.sh

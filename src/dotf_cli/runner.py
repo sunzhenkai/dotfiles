@@ -1,7 +1,7 @@
-"""子进程委托：planner / run_plan / modules 查询 / skills_map。
+"""进程内编排入口：直接调用 dotf_core.registry / planner / executor。
 
-与旧 bash 版逐一对应：同一批解释器与脚本、同样的参数顺序，
-保证行为契约不因调用方换语言而改变。
+保留 modules_py / skills_map_py 辅助接口以兼容现有子命令；主执行链路
+plan_and_run、detect_os、default_usage_profile 均在单进程内完成。
 """
 
 from __future__ import annotations
@@ -9,8 +9,10 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
+from dataclasses import asdict
 from pathlib import Path
+
+from dotf_core import executor, plan_protocol, planner, registry as modules
 
 from .errors import DotfError
 
@@ -34,7 +36,7 @@ class Ctx:
         self.verbose = os.environ.get("DOTF_VERBOSE", "") == "1"
 
     def export(self) -> None:
-        """把开关写入环境，供 run_plan.sh 与 handler 子进程读取。"""
+        """把开关写入环境，供 executor 与 handler 子进程读取。"""
         if self.deep:
             os.environ["DOTF_DEEP"] = "1"
         if self.on_conflict:
@@ -73,12 +75,14 @@ def skills_map_py(*args: str, capture: bool = False) -> subprocess.CompletedProc
 
 
 def detect_os() -> str:
-    return modules_py("detect-os", capture=True).stdout.strip()
+    return modules.detect_os()
 
 
 def default_usage_profile() -> str:
-    proc = modules_py("profiles", "default", capture=True)
-    out = proc.stdout.strip() if proc.returncode == 0 else ""
+    try:
+        out = str(modules.load_profiles().get("default") or "").strip()
+    except (OSError, SystemExit):
+        out = ""
     return out or "full"
 
 
@@ -93,67 +97,89 @@ def plan_and_run(
     config_extra: tuple[str, ...] = (),
     doctor_extra: tuple[str, ...] = (),
 ) -> None:
-    """生成计划并交给 run_plan.sh 执行（唯一编排入口）。
+    """进程内生成并校验计划，然后直接交给 dotf_core.executor 执行。
 
     成功返回；失败抛 DotfError（planner → plan，执行 → handler）。
     """
     ctx.export()
-    sys.stdout.flush()  # 子进程直写 fd，先冲刷 Python 缓冲保证输出顺序
-    plan_args = [
-        "python3",
-        "-m",
-        "dotf_core.planner",
-        "plan",
-        "--actions",
-        actions_csv,
-        "--format",
-        "machine",
-    ]
-    if os_id:
-        plan_args += ["--os", os_id]
-    if profile:
-        plan_args += ["--profile", profile]
-    if select_all:
-        plan_args.append("--all")
-    if modules_csv:
-        plan_args += ["--modules", modules_csv]
+    sys.stdout.flush()
 
-    plan_file = tempfile.NamedTemporaryFile(mode="w", suffix=".plan", delete=False)
     try:
-        with plan_file:
-            proc = subprocess.run(plan_args, stdout=plan_file, env=python_env())
-        if proc.returncode != 0:
-            # 契约：planner 失败退出码逐字透传（见其测试），不归类为 3。
-            raise DotfError(
-                "plan",
-                "计划生成失败（详见上方 planner 输出）",
-                chain=["dotf_core.planner plan " + " ".join(plan_args[4:])],
-                rc=proc.returncode,
-            )
+        reg = modules.load_registry()
+        profiles_data = modules.load_profiles()
+        strict_errors = modules.validate_registry(
+            reg,
+            profiles_data=profiles_data,
+            strict_handlers=True,
+        )
+    except (OSError, SystemExit) as exc:
+        print(f"计划前置校验失败: {exc}", file=sys.stderr)
+        raise DotfError(
+            "plan",
+            "计划生成失败（详见上方 planner 输出）",
+            chain=["dotf_core.planner plan"],
+            rc=2,
+        ) from exc
 
-        run_args = ["bash", str(SCRIPTS_DIR / "run_plan.sh"), "--plan-file", plan_file.name]
-        if ctx.yes:
-            run_args.append("--yes")
-        if ctx.dry_run:
-            run_args.append("--dry-run")
-        if ctx.continue_on_error:
-            run_args.append("--continue-on-error")
-        if ctx.json:
-            run_args.append("--json")
-        for x in config_extra:
-            run_args += ["--config-extra", x]
-        for x in doctor_extra:
-            run_args += ["--doctor-extra", x]
+    if strict_errors:
+        print("计划前置 strict registry/handler 校验失败:", file=sys.stderr)
+        for error in strict_errors:
+            print(f"  - {error}", file=sys.stderr)
+        raise DotfError(
+            "plan",
+            "计划生成失败（详见上方 planner 输出）",
+            chain=["dotf_core.planner plan"],
+            rc=1,
+        )
 
-        rc = subprocess.run(run_args).returncode
-        if rc != 0:
-            # run_plan.sh 已经打过失败汇总，这里只透传退出码，不再重复报错。
-            raise DotfError(
-                "handler",
-                f"执行失败（退出码 {rc}）",
-                chain=["run_plan.sh --plan-file <plan>"],
-                reported=True,
-                rc=rc,
-            )
-    finally:
-        os.unlink(plan_file.name)
+    actions = [x.strip() for x in actions_csv.split(",") if x.strip()]
+    explicit = [x.strip() for x in modules_csv.split(",") if x.strip()]
+    plan = planner.build_plan(
+        os_id=os_id or None,
+        profile=profile or None,
+        modules_explicit=explicit or None,
+        actions=actions,
+        select_all=select_all,
+        registry=reg,
+        profiles_data=profiles_data,
+    )
+    if plan.errors:
+        print("计划校验失败:", file=sys.stderr)
+        for error in plan.errors:
+            print(f"  - {error}", file=sys.stderr)
+        raise DotfError(
+            "plan",
+            "计划生成失败（详见上方 planner 输出）",
+            chain=["dotf_core.planner plan"],
+            rc=1,
+        )
+
+    document = plan_protocol.make_document(
+        requested_os=plan.requested_os,
+        detected_os=plan.detected_os,
+        planned_os=plan.os_id,
+        profile=plan.profile,
+        requested_actions=plan.requested_actions,
+        registry=plan.registry,
+        ordered_modules=plan.ordered_modules,
+        actions=[asdict(action) for action in plan.actions],
+    )
+
+    rc = executor.execute_plan(
+        document,
+        assume_yes=ctx.yes,
+        dry_run=ctx.dry_run,
+        json_out=ctx.json,
+        continue_on_error=ctx.continue_on_error,
+        config_extra=config_extra,
+        doctor_extra=doctor_extra,
+        repo_root=REPO_ROOT,
+    )
+    if rc != 0:
+        raise DotfError(
+            "handler",
+            f"执行失败（退出码 {rc}）",
+            chain=["dotf_core.executor"],
+            reported=True,
+            rc=rc,
+        )

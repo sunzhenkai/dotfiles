@@ -24,6 +24,7 @@ import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -350,30 +351,66 @@ def _parse_senv_export(output: str) -> dict[str, str]:
     return parsed
 
 
+def _senv_cache_file() -> Path:
+    cache_home = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(cache_home).expanduser() if cache_home else Path.home() / ".cache"
+    return base / "kitty" / f"smart-paste-senv-{os.getpid()}.json"
+
+
+def _read_senv_disk_cache(now: float) -> tuple[bool, dict[str, str]]:
+    path = _senv_cache_file()
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or (stat.S_IMODE(st.st_mode) & 0o077):
+            return False, {}
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(cached, dict) and now < float(cached.get("expires", 0.0)):
+            cached_data = cached.get("data")
+            if isinstance(cached_data, dict):
+                clean = {str(k): str(v) for k, v in cached_data.items()}
+                _SENV_CACHE["expires"] = float(cached["expires"])
+                _SENV_CACHE["data"] = clean
+                return True, dict(clean)
+    except Exception:
+        pass
+    return False, {}
+
+
+def _write_senv_disk_cache(expires: float, data: dict[str, str]) -> None:
+    path = _senv_cache_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(path.parent, 0o700)
+        fd, tmp = tempfile.mkstemp(prefix=".smart-paste-senv.", dir=str(path.parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"expires": expires, "data": data}, fh)
+            os.replace(tmp, path)
+            os.chmod(path, 0o600)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
 def _load_senv_env(ttl_seconds: float = 60.0) -> dict[str, str]:
-    """当 Kitty GUI 主进程未继承 shell 环境变量时，自动从本机 `senv env export` 读取配置（带进程级缓存）。"""
+    """当 Kitty GUI 主进程未继承 shell 环境变量时，自动从本机 `senv env export` 读取配置（带 0600 私有缓存，不写入 os.environ）。"""
     now = time.time()
     if now < float(_SENV_CACHE.get("expires", 0.0)):
         return dict(_SENV_CACHE.get("data", {}))
-    cached_raw = os.environ.get(SENV_CACHE_ENV, "")
-    if cached_raw:
-        try:
-            cached = json.loads(cached_raw)
-            if isinstance(cached, dict) and now < float(cached.get("expires", 0.0)):
-                cached_data = cached.get("data")
-                if isinstance(cached_data, dict):
-                    clean = {str(k): str(v) for k, v in cached_data.items()}
-                    _SENV_CACHE["expires"] = float(cached["expires"])
-                    _SENV_CACHE["data"] = clean
-                    return dict(clean)
-        except Exception:
-            pass
+    hit, cached = _read_senv_disk_cache(now)
+    if hit:
+        return cached
     senv_bin = find_executable("senv")
     if not senv_bin:
         expires = now + ttl_seconds
         _SENV_CACHE["expires"] = expires
         _SENV_CACHE["data"] = {}
-        os.environ[SENV_CACHE_ENV] = json.dumps({"expires": expires, "data": {}})
+        _write_senv_disk_cache(expires, {})
         return {}
     try:
         res = subprocess.run([senv_bin, "env", "export"], capture_output=True, text=True, timeout=3)
@@ -383,7 +420,7 @@ def _load_senv_env(ttl_seconds: float = 60.0) -> dict[str, str]:
     expires = now + ttl_seconds
     _SENV_CACHE["expires"] = expires
     _SENV_CACHE["data"] = data
-    os.environ[SENV_CACHE_ENV] = json.dumps({"expires": expires, "data": data})
+    _write_senv_disk_cache(expires, data)
     return dict(data)
 
 
@@ -799,12 +836,27 @@ def _probe_kitty_clipboard() -> tuple[bool, list[ClipboardItem]]:
     for mime, ext in IMAGE_MIME_EXTENSIONS:
         img_bytes = read_mime(mime)
         if img_bytes:
-            tmp_path = os.path.join(
-                tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
-            )
-            Path(tmp_path).write_bytes(img_bytes)
+            tmp_path = _write_private_temp_image(img_bytes, ext)
             return True, [ClipboardItem(path=tmp_path, is_temp=True)]
     return True, []
+
+
+def _write_private_temp_image(data: bytes, ext: str) -> str:
+    tmp_path = os.path.join(
+        tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
+    )
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return tmp_path
 
 
 def _detect_via_kitty_clipboard() -> list[ClipboardItem]:
@@ -836,10 +888,7 @@ def _detect_linux_wayland() -> tuple[bool, list[ClipboardItem]]:
         if mime in types:
             img_res = subprocess.run([wl_paste, "-t", mime], capture_output=True, timeout=5)
             if img_res.returncode == 0 and img_res.stdout:
-                tmp_path = os.path.join(
-                    tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
-                )
-                Path(tmp_path).write_bytes(img_res.stdout)
+                tmp_path = _write_private_temp_image(img_res.stdout, ext)
                 return True, [ClipboardItem(path=tmp_path, is_temp=True)]
     return True, []
 
@@ -876,10 +925,7 @@ def _detect_linux_x11() -> tuple[bool, list[ClipboardItem]]:
                 timeout=5,
             )
             if img_res.returncode == 0 and img_res.stdout:
-                tmp_path = os.path.join(
-                    tempfile.gettempdir(), f"kitty_paste_{secrets.token_hex(8)}{ext}"
-                )
-                Path(tmp_path).write_bytes(img_res.stdout)
+                tmp_path = _write_private_temp_image(img_res.stdout, ext)
                 return True, [ClipboardItem(path=tmp_path, is_temp=True)]
     return True, []
 

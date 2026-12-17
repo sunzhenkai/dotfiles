@@ -342,9 +342,7 @@ def _registry_copy_module_with_divergent_target(
     home = tmp_path / "home"
     state = home / ".state"
     home.mkdir()
-    source = repo / module["config"]["source"]
-    rel = sorted(p for p in source.rglob("*") if p.is_file())[0]
-    target_file = home / module["config"]["target"][2:] / rel.relative_to(source)
+    target_file = home / module["config"]["target"][2:] / "tmux.conf"
     target_file.parent.mkdir(parents=True, exist_ok=True)
     target_file.write_text("# foreign local file\n", encoding="utf-8")
     return module, repo, home, state, target_file

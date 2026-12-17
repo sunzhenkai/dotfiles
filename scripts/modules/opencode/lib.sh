@@ -4,7 +4,10 @@
 source "$SCRIPT_DIR/scripts/lib/common.sh"
 
 install_opencode() {
-  command -v setup_brew_path &>/dev/null && setup_brew_path
+  local brew_bin=""
+  if brew_bin="$(dotf_brew_bin 2>/dev/null)"; then
+    eval "$("$brew_bin" shellenv 2>/dev/null)"
+  fi
 
   if command -v opencode &>/dev/null; then
     echo "OpenCode 已安装: $(command -v opencode) ($(opencode --version 2>/dev/null || echo '?'))"

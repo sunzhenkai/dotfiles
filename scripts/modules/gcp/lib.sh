@@ -45,7 +45,7 @@ install_gcp_cli() {
   local tmp_dir
   tmp_dir="$(mktemp -d)"
   echo "Downloading Google Cloud CLI (${os}-${arch})..."
-  if ! curl -fsSL -o "$tmp_dir/$filename" "$url"; then
+  if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "$tmp_dir/$filename" "$url"; then
     echo "Error: Failed to download Google Cloud CLI"
     rm -rf "$tmp_dir"
     return 1
@@ -60,8 +60,8 @@ install_gcp_cli() {
   rm -rf "$tmp_dir"
 
   echo "Running gcloud installer..."
-  # --disable-installation-options 跳过交互提示
-  if ! "$install_dir/install.sh" --quiet --path-update=true; then
+  # --path-update=false：PATH 与补全已由 config/shell/zsh/modules/misc.zsh 托管
+  if ! "$install_dir/install.sh" --quiet --path-update=false; then
     echo "Error: gcloud install.sh failed"
     return 1
   fi

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import copy
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -38,16 +37,6 @@ def repo_root_from(here: Path) -> Path:
 
 def agent_env_dir(root: Path) -> Path:
     return root / "agents" / "env"
-
-
-def deep_merge(base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]:
-    out = copy.deepcopy(base)
-    for key, val in overlay.items():
-        if key in out and isinstance(out[key], dict) and isinstance(val, dict):
-            out[key] = deep_merge(out[key], val)
-        else:
-            out[key] = copy.deepcopy(val)
-    return out
 
 
 class Catalog:

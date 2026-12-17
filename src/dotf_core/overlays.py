@@ -122,7 +122,7 @@ def _validate_agents(value: Any, catalog: OverlayCatalog, label: str) -> dict[st
         if key not in agents:
             continue
         refs = _string_list(agents[key], f"{label}.{key}")
-        openspec = sorted(item for item in refs if item.startswith("openspec-"))
+        openspec = sorted(item for item in refs if item == "openspec" or item.startswith("openspec-"))
         if openspec:
             raise OverlayError(f"{label}.{key} rejects OpenSpec skills: {', '.join(openspec)}")
         unknown = sorted(set(refs) - catalog.skills)
@@ -206,7 +206,7 @@ def _warn_legacy(paths: Iterable[Path], destination: Path) -> None:
     joined = ", ".join(str(path) for path in paths)
     print(
         f"warning: deprecated repository-local config is read-only migration input: {joined}; "
-        f"run 'PYTHONPATH=scripts python3 -m dotf_core.overlays migrate' to write {destination}",
+        f"run 'PYTHONPATH=src python3 -m dotf_core.overlays migrate' to write {destination}",
         file=sys.stderr,
     )
 
@@ -294,11 +294,11 @@ def _skill_catalog_ids(repo_root: Path) -> frozenset[str]:
                 continue
             for member in group.get("skills") or []:
                 skill_id = member.get("id") if isinstance(member, dict) else member
-                if isinstance(skill_id, str) and skill_id and not skill_id.startswith("openspec-"):
+                if isinstance(skill_id, str) and skill_id and skill_id != "openspec" and not skill_id.startswith("openspec-"):
                     ids.add(skill_id)
                 if isinstance(member, dict):
                     for alias in member.get("aliases") or []:
-                        if isinstance(alias, str) and alias and not alias.startswith("openspec-"):
+                        if isinstance(alias, str) and alias and alias != "openspec" and not alias.startswith("openspec-"):
                             ids.add(alias)
     return frozenset(ids)
 
@@ -471,7 +471,12 @@ def lint_overlays(
                 issues.append(f"{path}: codex.local_toml duplicates base tables: {', '.join(sorted(dup_tables))}")
                 if fix:
                     cleaned, _ = _strip_toml_sections(lt, dup_tables)
-                    codex["local_toml"] = cleaned
+                    if cleaned.strip():
+                        codex["local_toml"] = cleaned
+                    else:
+                        codex.pop("local_toml", None)
+                        if not codex:
+                            doc.pop("codex", None)
                     changed = True
 
         if fix and changed:

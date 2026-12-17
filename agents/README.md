@@ -37,7 +37,6 @@ agents/
   instructions/install.yaml        # 安装目标（~/.agents、Codex、Cursor rules、Claude Code）
   skills.yaml                      # 全量 Skill 编目（按 group；一手 + 第三方；唯一真相源）
   skills.lock.yaml                 # 第三方 skill 的严格审计锁（revision/hash/license/audit）
-  skills-archive/<name>/           # 历史归档（不入编目、不参与安装）
   vendors/<tool>/                  # 工具专属 settings / 生成物
   env/                             # profiles / env 检查 / security 真相源
   README.md
@@ -136,17 +135,12 @@ scripts/modules/agents/sync.sh all
 
 # 只预览
 scripts/modules/agents/sync.sh --dry-run
-
-# 也可用配置入口
-scripts/lib/dispatch_config.sh agents
 ```
 
 共享 sync：`dotf agents -c`。单工具 `dotf <tool> -c` 只应用 vendor 配置，不隐式全量 sync。
 本仓库不声明 LLM provider / 模型 / 密钥（见 `docs/adr/0017-remove-ai-provider-config.md`），vendor 配置只含工具行为、内置 agent 的中文 system 提示等稳定内容。
 
 **不要手改** `~/.agents/skills/` 或 `~/.claude/skills/` 里由本系统生成的文件；一手 skill 请改 `agents/skills` 并在 `agents/skills.yaml` 编目后重新 sync，第三方 skill 请改 `agents/skills.yaml` + `agents/skills.lock.yaml`，OpenSpec 阶段 skill 请升级 CLI 后重新 `dotf agents -c`。已经手改过又想要受管版本：下次 sync 默认先备份再覆写，旧字节在 `${XDG_STATE_HOME:-~/.local/state}/dotf/backups/`。
-
-已归档的 skill 移到 `agents/skills-archive/<name>/`（保留生产内容，不入编目、不参与安装，恢复方式见该目录 `README.md`）。
 
 ## 示例条目
 

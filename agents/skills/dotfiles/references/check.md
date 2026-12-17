@@ -34,7 +34,7 @@ dotf <剩余模块...> -d --yes                                          # 分�
 | shell 配置文件 | `~/.zshrc`、`~/.bashrc` 是否指向托管源；有手改痕迹算漂移 |
 | PATH | `dotf status` 的 L0 检查；常见缺失：`~/.local/bin`、`~/go/bin`、`~/.cargo/bin`、mise shims |
 | 环境变量 | `GOPATH` / `GOROOT` / `EDITOR` / `LANG` 是否与模块配置一致 |
-| 终端 | 当前终端是否为已被管理的模块（kitty / wezterm / ghostty / alacritty） |
+| 终端 | 当前终端是否为已被管理的模块（kitty / wezterm / ghostty；alacritty 已归档） |
 
 ## 维度 3：程序与模块（按能力域，不按字母表）
 

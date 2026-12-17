@@ -1,9 +1,18 @@
 [[language]]
+name = "c"
+roots = ["compile_commands.json", ".git"]
+indent = { tab-width = 2, unit = "  " }
+auto-format = true
+formatter = { command = "clang-format", args = ["--style=file", "--fallback-style=Google"] }
+diagnostic-severity = "warning"
+persistent-diagnostic-sources = ["clangd"]
+
+[[language]]
 name = "cpp"
 roots = ["compile_commands.json", ".git"]
 indent = { tab-width = 2, unit = "  " }
 auto-format = true
-formatter = { command = "clang-format", args = ["--style=file"] }
+formatter = { command = "clang-format", args = ["--style=file", "--fallback-style=Google"] }
 diagnostic-severity = "warning"
 persistent-diagnostic-sources = ["clangd"]
 
@@ -38,5 +47,5 @@ formatter = { command = 'prettier', args = ["--parser", "css"] }
 
 [[language]]
 name = "javascript"
-formatter = { command = 'prettier', args = ["--parser", "typescript"] }
+formatter = { command = 'prettier', args = ["--parser", "babel"] }
 auto-format = true

@@ -29,22 +29,24 @@ vim.opt.lazyredraw = false -- LazyVim 需要 false，不要改为 true
 -- Clipboard
 vim.opt.clipboard = "unnamedplus"
 
--- fix: Waiting for OSC 52 response from the terminal. Press Ctrl-C to interrupt...
-local function paste()
-  return {
-    vim.fn.split(vim.fn.getreg(""), "\n"),
-    vim.fn.getregtype(""),
+-- 仅在 SSH/远程终端启用 OSC 52（并避免终端阻塞等待 OSC 52 粘贴响应）；本地会话使用原生系统剪贴板
+if vim.env.SSH_TTY or vim.env.SSH_CONNECTION then
+  local function paste()
+    return {
+      vim.fn.split(vim.fn.getreg(""), "\n"),
+      vim.fn.getregtype(""),
+    }
+  end
+
+  vim.g.clipboard = {
+    name = "OSC 52",
+    copy = {
+      ["+"] = require("vim.ui.clipboard.osc52").copy("+"),
+      ["*"] = require("vim.ui.clipboard.osc52").copy("*"),
+    },
+    paste = {
+      ["+"] = paste,
+      ["*"] = paste,
+    },
   }
 end
-
-vim.g.clipboard = {
-  name = "OSC 52",
-  copy = {
-    ["+"] = require("vim.ui.clipboard.osc52").copy("+"),
-    ["*"] = require("vim.ui.clipboard.osc52").copy("*"),
-  },
-  paste = {
-    ["+"] = paste,
-    ["*"] = paste,
-  },
-}

@@ -75,14 +75,15 @@ def _run_config(repo_root: Path, module: dict[str, Any], home: Path, run_id: str
         DOTFILES_ROOT=str(repo_root),
         DOTF_RUN_ID=run_id,
     )
+    env["PYTHONPATH"] = f"{repo_root / 'src'}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
     return subprocess.run(
         [
-            "bash",
+            "python3",
             "-c",
-            'source "$1/scripts/lib/runner.sh"; runner_run_action config "$2"',
-            "runner-config",
-            str(repo_root),
+            "import sys; from pathlib import Path; from dotf_core import executor; "
+            "raise SystemExit(executor.run_single_action('config', sys.argv[1], repo_root=Path(sys.argv[2])))",
             name,
+            str(repo_root),
         ],
         cwd=repo_root,
         env=env,
@@ -94,9 +95,9 @@ def _run_config(repo_root: Path, module: dict[str, Any], home: Path, run_id: str
 
 def test_generic_config_uses_registry_fallback_without_wrapper(repo_root: Path) -> None:
     assert COPY_MODULES
-    runner = (repo_root / "scripts" / "lib" / "runner.sh").read_text(encoding="utf-8")
-    assert 'elif [ "$action" = "config" ]' in runner
-    assert 'dotf_registry_config "$module"' in runner
+    executor_src = (repo_root / "src" / "dotf_core" / "executor.py").read_text(encoding="utf-8")
+    assert 'if action == "config":' in executor_src
+    assert "config_handler.run_config(" in executor_src
     for module in (*COPY_MODULES, *SPECIALIZED_MODULES):
         wrapper = repo_root / "scripts" / "modules" / module["name"] / "config.sh"
         if module["name"] in SPECIALIZED_CONFIG_HANDLERS:

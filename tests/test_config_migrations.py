@@ -76,14 +76,15 @@ def _run_wrapper(repo: Path, module: dict[str, Any], home: Path, run_id: str):
         DOTF_ACTION="config",
         DOTF_RUN_ID=run_id,
     )
+    env["PYTHONPATH"] = f"{repo / 'src'}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
     return subprocess.run(
         [
-            "bash",
+            "python3",
             "-c",
-            'source "$1/scripts/lib/runner.sh"; runner_run_action config "$2"',
-            "runner-config",
-            str(repo),
+            "import sys; from pathlib import Path; from dotf_core import executor; "
+            "raise SystemExit(executor.run_single_action('config', sys.argv[1], repo_root=Path(sys.argv[2])))",
             module["name"],
+            str(repo),
         ],
         cwd=repo,
         env=env,

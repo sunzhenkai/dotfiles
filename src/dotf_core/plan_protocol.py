@@ -112,7 +112,7 @@ def normalize_requested_actions(actions: list[str]) -> list[str]:
 def handler_digest(
     registry: list[dict[str, Any]], handlers_dir: Path | None = None
 ) -> str:
-    root = handlers_dir or modules.HANDLERS_DIR
+    root = modules.effective_handlers_dir(handlers_dir)
     records: list[dict[str, str]] = []
     for mod in registry:
         name = mod.get("name")

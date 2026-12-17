@@ -163,35 +163,17 @@ _ai_git_collect_changes() {
 
   rm -rf "$tmp"
 }
-# 从模型输出中提取纯 commit message
+# 从模型输出中提取纯 commit message（跨 macOS/Linux，避免 GNU sed /I 与 \x1b 不兼容）
 _ai_git_clean_message() {
-  local raw="$1"
-  local cleaned
-
-  # 去掉 ANSI
-  cleaned=$(print -r -- "$raw" | sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g')
-
-  # 若有 ``` 代码块，取第一块内容
-  if print -r -- "$cleaned" | grep -q '```'; then
-    cleaned=$(print -r -- "$cleaned" | awk '
-      /^```/ { if (++n == 1) next; else exit }
-      n == 1 { print }
-    ')
-  fi
-
-  # 去掉常见前缀
-  cleaned=$(print -r -- "$cleaned" | sed -e 's/^[[:space:]]*Commit Message:[[:space:]]*//I' \
-    -e 's/^[[:space:]]*commit message:[[:space:]]*//I')
-
-  # trim 首尾空行
-  cleaned=$(print -r -- "$cleaned" | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-  # 更稳妥的 trim
-  cleaned=${cleaned##$'\n'}
-  cleaned=${cleaned%%$'\n'}
-  while [[ $cleaned == $'\n'* ]]; do cleaned=${cleaned#$'\n'}; done
-  while [[ $cleaned == *$'\n' ]]; do cleaned=${cleaned%$'\n'}; done
-
-  print -r -- "$cleaned"
+  python3 - "$1" <<'PY'
+import re, sys
+text = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", sys.argv[1])
+m = re.search(r"```[^\n]*\n(.*?)```", text, re.S)
+if m:
+    text = m.group(1)
+text = re.sub(r"(?i)^[ \t]*commit message:[ \t]*", "", text.lstrip("\r\n"))
+print(text.strip())
+PY
 }
 
 # 尝试从 opencode --format json 事件流提取最终文本
@@ -208,30 +190,40 @@ for line in sys.stdin:
     except Exception:
         continue
     t = o.get("type") or o.get("event") or ""
+    matched = False
     if t in ("text", "message", "assistant", "content"):
         for k in ("part", "text", "content", "message", "delta"):
             v = o.get(k)
             if isinstance(v, str) and v:
                 chunks.append(v)
+                matched = True
                 break
             if isinstance(v, dict):
                 for kk in ("text", "content", "part"):
                     if isinstance(v.get(kk), str) and v[kk]:
                         chunks.append(v[kk])
+                        matched = True
                         break
+                if matched:
+                    break
             if isinstance(v, list):
                 for item in v:
                     if isinstance(item, str):
                         chunks.append(item)
+                        matched = True
                     elif isinstance(item, dict):
                         for kk in ("text", "content"):
-                            if isinstance(item.get(kk), str):
+                            if isinstance(item.get(kk), str) and item[kk]:
                                 chunks.append(item[kk])
-    # 部分版本：type=part + part.type=text
-    part = o.get("part")
-    if isinstance(part, dict) and part.get("type") in ("text", "content"):
-        if isinstance(part.get("text"), str):
-            chunks.append(part["text"])
+                                matched = True
+                if matched:
+                    break
+    # 部分版本：type=part + part.type=text（仅在上方未提取时回退，避免双写）
+    if not matched:
+        part = o.get("part")
+        if isinstance(part, dict) and part.get("type") in ("text", "content"):
+            if isinstance(part.get("text"), str):
+                chunks.append(part["text"])
 print("".join(chunks))
 '
 }

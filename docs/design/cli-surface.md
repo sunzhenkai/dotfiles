@@ -46,7 +46,7 @@ src/dotf_cli/
 | `dotf agents skill ...` | cmd_agents_artifact | 直接调 `src/agents/` |
 | `dotf skills ...` | cmd_skills | `-c` 全量受管安装；`-i/-r` 的 group→id→npx 解析顺序不变（ADR-0012） |
 | `dotf retry` | cmd_retry | 读执行状态重放 |
-| `dotf <mod> -i -c -d` | do_*_one + plan_and_run | Python 调 `src/planner.py` 出 plan，`run_plan.sh` 执行（Executor/Handler 不动） |
+| `dotf <mod> -i -c -d` | do_*_one + plan_and_run | 进程内调用 `dotf_core.planner` 出 plan，交 `dotf_core.executor` 执行（`scripts/run_plan.sh` 为薄兼容入口；各模块 `.sh` Handler 不动） |
 | 反动作 `-u` / `--deconfig` | 同上 | 守卫校验平移（Dependent、Conflict 语义不变） |
 | 无参数 / 旧语法 | reject_legacy_syntax | 守卫原样平移，报错文案不动 |
 
@@ -58,7 +58,7 @@ src/dotf_cli/
 
 ### 计划执行的分级输出
 
-`dotf <mods> -i|-c|-d` 走 `run_plan.sh`，人类输出分三档（样式常量统一定义在 `dotf_core/term.py`）：
+`dotf <mods> -i|-c|-d` 走 `dotf_core.executor`（`scripts/run_plan.sh` 透传至此），人类输出分三档（样式常量统一定义在 `dotf_core/term.py`）：
 
 | 模式 | 判定 | 终端看到什么 |
 |---|---|---|
@@ -85,7 +85,7 @@ src/dotf_cli/
 
 ### 进度行协议
 
-handler 可选地上报阶段进度，`dotf_core/progress.py` 在 `run_plan.sh` 的管道里消费：
+handler 可选地上报阶段进度，`dotf_core/executor.py` 在进程内复用 `dotf_core/progress.py` 消费：
 
 ```
 PROGRESS\t<stage>\t<done>\t<total>
@@ -144,6 +144,6 @@ PROGRESS\t<stage>\t<done>\t<total>
 ## 明确不做
 
 - 不重设计任何命令的语义、参数名、JSON 字段（guardrails 是现有测试）。
-- 不动 Executor / Handler：`scripts/modules/<name>/`、`run_plan.sh` 保持 bash。
+- 不动模块 Handler：`scripts/modules/<name>/` 保持 bash，`scripts/run_plan.sh` 保留薄兼容壳。
 - 不合并 `dotf_core/cli.py` 桥；它服务 handler，不是用户面。
 - 不删兼容守卫；旧语法报错行为原样保留。

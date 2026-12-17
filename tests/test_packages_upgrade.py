@@ -122,7 +122,7 @@ def test_macos_brew_npm_deduplication_and_sdk_exclusion(
                     }
                 ),
             )
-        if argv == [str(brew_bin), "list", "--versions"]:
+        if argv == [str(brew_bin), "list", "--formula", "--versions"]:
             return _cp(
                 argv,
                 0,
@@ -601,7 +601,7 @@ def test_brew_dual_install_reports_path_standalone_unknown(
             return _cp(argv, 0, "")
         if argv == [str(brew_bin), "outdated", "--json=v2"]:
             return _cp(argv, 0, json.dumps({"formulae": [], "casks": []}))
-        if argv == [str(brew_bin), "list", "--versions"]:
+        if argv == [str(brew_bin), "list", "--formula", "--versions"]:
             return _cp(argv, 0, "mdserve 0.1.0\n")
         if argv == [str(brew_bin), "list", "--cask", "--versions"]:
             return _cp(argv, 0, "")

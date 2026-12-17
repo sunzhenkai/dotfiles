@@ -17,30 +17,34 @@ dotf_is_mise_shim() {
 
 dotf_resolve_bin() {
   local bin_name="$1"
-  local resolved mise_real
+  local old_ifs dir candidate mise_real
 
-  resolved="$(command -v "$bin_name" 2>/dev/null || true)"
-  case "$resolved" in
-    /*) ;;
-    *) return 1 ;;
-  esac
+  # 遍历整个 PATH：若靠前命中失效 mise shim，继续探测后续有效二进制。
+  old_ifs="$IFS"
+  IFS=':'
+  # shellcheck disable=SC2086
+  set -- $PATH
+  IFS="$old_ifs"
 
-  if [ ! -f "$resolved" ] || [ ! -x "$resolved" ]; then
-    return 1
-  fi
-
-  if dotf_is_mise_shim "$resolved"; then
-    if ! command -v mise >/dev/null 2>&1; then
-      return 1
+  for dir in "$@"; do
+    [ -n "$dir" ] || continue
+    candidate="${dir%/}/${bin_name}"
+    if [ ! -f "$candidate" ] || [ ! -x "$candidate" ]; then
+      continue
     fi
-    mise_real="$(mise which "$bin_name" 2>/dev/null || true)"
-    if [ -n "$mise_real" ] && [ -f "$mise_real" ] && [ -x "$mise_real" ]; then
-      printf '%s\n' "$mise_real"
-      return 0
+    if dotf_is_mise_shim "$candidate"; then
+      if command -v mise >/dev/null 2>&1; then
+        mise_real="$(mise which "$bin_name" 2>/dev/null || true)"
+        if [ -n "$mise_real" ] && [ -f "$mise_real" ] && [ -x "$mise_real" ]; then
+          printf '%s\n' "$mise_real"
+          return 0
+        fi
+      fi
+      continue
     fi
-    return 1
-  fi
+    printf '%s\n' "$candidate"
+    return 0
+  done
 
-  printf '%s\n' "$resolved"
-  return 0
+  return 1
 }

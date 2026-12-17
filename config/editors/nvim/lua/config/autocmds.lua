@@ -33,11 +33,6 @@ vim.api.nvim_create_autocmd("BufReadPre", {
 	end,
 })
 
--- Using C-r to get content from register in Global Scope
-vim.cmd([[
-  autocmd! FileType fzf tnoremap <expr> <C-r> getreg()
-]])
-
 -- show ansi escapes
 -- usage: nvim +TermShow
 vim.api.nvim_create_user_command("TermShow", function(args)

@@ -8,10 +8,6 @@
     },
   },
   {
-    "context": "Editor && VimControl && !VimWaiting && !menu",
-    "bindings": {},
-  },
-  {
     "context": "Editor && (vim_mode == normal || vim_mode == visual)",
     "bindings": {
       "ctrl-_": "workspace::OpenTerminal",
@@ -20,8 +16,8 @@
       "space /": "workspace::NewSearch",
       "space -": "pane::SplitDown",
       "space |": "pane::SplitRight",
-      "space b h": "pane::ActivateNextItem",
-      "space b l": "pane::ActivatePreviousItem",
+      "space b h": "pane::ActivatePreviousItem",
+      "space b l": "pane::ActivateNextItem",
       "space b d": "pane::CloseActiveItem",
       "space g b": "git::Blame",
     },

@@ -52,13 +52,15 @@ download_fonts() {
     return 1
   fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/dotf-fonts.XXXXXX")" || return 1
+  local failed=0
   for entry in "${FONT_SOURCES[@]}"; do
     url="${entry%%|*}"
     pattern="${entry#*|}"
     archive="$work/$(basename "$url")"
     echo "Downloading $(basename "$url")..."
     if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$archive" "$url"; then
-      echo "  ⚠ 下载失败，跳过: $url"
+      echo "  ⚠ 下载失败: $url" >&2
+      failed=1
       continue
     fi
     mkdir -p "$work/x"
@@ -71,6 +73,10 @@ download_fonts() {
     rm -rf "$work/x" "$archive"
   done
   rm -rf "$work"
+  if [ "$failed" -ne 0 ]; then
+    echo "Font download finished with errors." >&2
+    return 1
+  fi
   echo "Font download completed."
 }
 
@@ -96,17 +102,16 @@ install_fonts_linux() {
   download_fonts "$fonts_dir" || { rm -rf "$fonts_dir"; return 1; }
   cd "$fonts_dir" || return 1
 
-  # Create system fonts directory
-  sudo mkdir -p /usr/share/fonts/local
-
-  # Install fonts
-  sudo mv -f ./*.ttf /usr/share/fonts/local/ 2>/dev/null || true
+  # 用户级字体目录（免 sudo，与 macOS ~/Library/Fonts 一致）
+  local user_fonts="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+  mkdir -p "$user_fonts"
+  mv -f ./*.ttf "$user_fonts/" 2>/dev/null || true
 
   # Refresh font cache
-  sudo fc-cache -fv
+  fc-cache -fv "$user_fonts"
   cd - >/dev/null && rm -rf "$fonts_dir"
 
-  echo "Fonts installed successfully on Linux."
+  echo "Fonts installed successfully to $user_fonts."
 }
 
 # Install fonts on macOS
@@ -130,11 +135,10 @@ install_fonts_macos() {
 }
 
 setup_fonts() {
-  git submodule update --init
   detect_os
 
   case "$ID" in
-  ubuntu | debian | pop | fedora | alinux | amzn | rhel | centos | rocky | opensuse-leap | arch | manjaro)
+  ubuntu | debian | pop | linuxmint | fedora | alinux | amzn | rhel | centos | rocky | almalinux | opensuse-leap | opensuse-tumbleweed | arch | manjaro | endeavouros)
     install_fonts_linux
     ;;
   darwin)

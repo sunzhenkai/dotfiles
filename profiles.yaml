@@ -43,7 +43,6 @@ profiles:
       - herdr
       - fonts
       - kitty
-      - alacritty
       - wezterm
       - ghostty
       - hypr

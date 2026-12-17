@@ -6,6 +6,7 @@ import errno
 import hashlib
 import os
 import secrets
+import shutil
 import stat
 import time
 from pathlib import Path
@@ -923,6 +924,43 @@ def discard_backup_candidate(
         os.close(parent_fd)
 
 
+MAX_RETAINED_BACKUPS = 50
+
+
+def _prune_old_backups(backup_root: os.PathLike[str] | str, *, keep_run_id: str) -> None:
+    """Keep the newest MAX_RETAINED_BACKUPS run directories under backup_root.
+
+    Best-effort cleanup: never follows symlinks and never fails a completed backup.
+    """
+    try:
+        root = Path(backup_root).expanduser().absolute()
+        if not root.is_dir() or root.is_symlink():
+            return
+        candidates: list[tuple[float, str, Path]] = []
+        for entry in root.iterdir():
+            if entry.name == keep_run_id or entry.name.startswith("."):
+                continue
+            try:
+                st = entry.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                continue
+            candidates.append((st.st_mtime, entry.name, entry))
+        # Reserve 1 slot for keep_run_id
+        limit = max(0, MAX_RETAINED_BACKUPS - 1)
+        if len(candidates) <= limit:
+            return
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        for _mtime, _name, old_dir in candidates[limit:]:
+            try:
+                shutil.rmtree(old_dir)
+            except OSError:
+                pass
+    except OSError:
+        return
+
+
 def backup_target_at(
     source: os.PathLike[str] | str,
     backup_root: os.PathLike[str] | str,
@@ -948,7 +986,7 @@ def backup_target_at(
     if not stat.S_ISREG(source_stat.st_mode):
         raise ValueError("pinned atomic backup source is not a regular file")
     _require_identity(os.fstat(source_fd), source_stat, "pinned backup source changed")
-    return _backup_inspected(
+    result = _backup_inspected(
         source_path,
         backup_root,
         run_id,
@@ -961,6 +999,8 @@ def backup_target_at(
         source_digest,
         remove_source=False,
     )
+    _prune_old_backups(backup_root, keep_run_id=run_id)
+    return result
 
 
 def backup_target(
@@ -980,7 +1020,7 @@ def backup_target(
         source, source_root
     )
     try:
-        return _backup_inspected(
+        result = _backup_inspected(
             source_path,
             backup_root,
             run_id,
@@ -993,6 +1033,8 @@ def backup_target(
             digest,
             remove_source=remove_source,
         )
+        _prune_old_backups(backup_root, keep_run_id=run_id)
+        return result
     finally:
         if source_fd is not None:
             os.close(source_fd)

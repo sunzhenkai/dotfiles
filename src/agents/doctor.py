@@ -399,13 +399,10 @@ def check_openspec_skills(report: DoctorReport, *, home: Path) -> None:
 
 def check_antigravity_skills_bridge(report: DoctorReport, *, home: Path) -> None:
     """Check whether Antigravity's ~/.gemini/config/skills.json mounts ~/.agents/skills."""
+    import antigravity_bridge
+
     skills_json = home / ".gemini" / "config" / "skills.json"
-    detected = (
-        shutil.which("agy") is not None
-        or (home / ".gemini" / "antigravity").is_dir()
-        or skills_json.is_symlink()
-        or skills_json.exists()
-    )
+    detected = antigravity_bridge.detected(home)
     if not detected:
         report.add(
             "skills",
@@ -614,6 +611,19 @@ def _mode_is_broad(item: os.stat_result) -> bool:
     return True
 
 
+def _iter_module_configs(module: Mapping[str, Any]) -> Iterable[tuple[str, Mapping[str, Any]]]:
+    name = str(module.get("name") or "unknown")
+    config = module.get("config")
+    if isinstance(config, dict):
+        yield name, config
+    extra = module.get("extra_configs")
+    if isinstance(extra, list):
+        for entry in extra:
+            if isinstance(entry, dict):
+                cfg_id = str(entry.get("id") or "extra")
+                yield f"{name}-{cfg_id}", entry
+
+
 def check_config_boundaries(root: Path, report: DoctorReport, *, home: Path) -> None:
     """Audit deployment targets from registry metadata with lstat/nofollow semantics."""
     try:
@@ -624,66 +634,64 @@ def check_config_boundaries(root: Path, report: DoctorReport, *, home: Path) -> 
     audited = 0
     findings = 0
     for module in modules:
-        config = module.get("config")
-        if not isinstance(config, dict):
-            continue
-        name = str(module.get("name") or "unknown")
-        target = _expand_home(str(config.get("target") or ""), home)
-        source_raw = str(config.get("source") or "")
-        source = Path(source_raw) if Path(source_raw).is_absolute() else root / source_raw
-        strategy = config.get("strategy")
-        writable = config.get("writable") is True
-        sensitive = config.get("sensitive") is True
-        audited += 1
-        try:
-            components = lstat_components(home, target, missing_ok=True)
-        except (OSError, ValueError) as exc:
-            findings += 1
-            report.add("security", f"config-{name}-boundary", STATUS_FAIL, f"link-boundary: {target} ({exc})", f"运行 dotf {name} -c --dry-run")
-            continue
-        symlink_components = [(path, item) for path, item in components if item is not None and stat.S_ISLNK(item.st_mode)]
-        if symlink_components:
-            link_path, _ = symlink_components[0]
-            if strategy == "symlink" and not writable and not sensitive and link_path == target:
-                try:
-                    correct = Path(os.path.realpath(target)) == source.resolve(strict=True)
-                except OSError:
-                    correct = False
-                status = STATUS_PASS if correct else STATUS_FAIL
-                report.add("security", f"config-{name}-readonly-link", status, f"allowed read-only symlink {'matches source' if correct else 'has wrong source'}: {target}")
-                findings += int(not correct)
-            else:
-                findings += 1
-                points_repo = _inside(link_path, root)
-                label = "repository-pointing writable/sensitive root symlink" if link_path == target and points_repo and (writable or sensitive) else "unexpected symlink in managed path"
-                report.add("security", f"config-{name}-link-boundary", STATUS_FAIL, f"{label}: {link_path}", f"运行 dotf {name} -c --dry-run；迁移只 unlink 链接，不跟随内容")
-            continue
-        try:
-            target_item = target.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            findings += 1
-            report.add("security", f"config-{name}-lstat", STATUS_FAIL, f"cannot inspect target: {target} ({exc})")
-            continue
-        if stat.S_ISDIR(target_item.st_mode):
-            ignored = tuple(config.get("preserve") or ()) + tuple(config.get("exclude") or ())
+        mod_name = str(module.get("name") or "unknown")
+        for name, config in _iter_module_configs(module):
+            target = _expand_home(str(config.get("target") or ""), home)
+            source_raw = str(config.get("source") or "")
+            source = Path(source_raw) if Path(source_raw).is_absolute() else root / source_raw
+            strategy = config.get("strategy")
+            writable = config.get("writable") is True
+            sensitive = config.get("sensitive") is True
+            audited += 1
             try:
-                for path, item in _walk_nofollow(target, ignored):
-                    relative = path.relative_to(target).as_posix()
-                    managed_path = not _relative_rule_match(relative, ignored)
-                    if stat.S_ISLNK(item.st_mode) and managed_path:
-                        findings += 1
-                        report.add("security", f"config-{name}-internal-link", STATUS_FAIL, f"unexpected internal symlink: {path}", f"运行 dotf {name} -c --dry-run")
-                    if sensitive and _mode_is_broad(item):
-                        findings += 1
-                        report.add("security", f"config-{name}-permission-{path.name}", STATUS_FAIL, f"broad sensitive mode {stat.S_IMODE(item.st_mode):04o}: {path}", f"收紧为目录 0700/普通文件 0600 后重试")
+                components = lstat_components(home, target, missing_ok=True)
+            except (OSError, ValueError) as exc:
+                findings += 1
+                report.add("security", f"config-{name}-boundary", STATUS_FAIL, f"link-boundary: {target} ({exc})", f"运行 dotf {mod_name} -c --dry-run")
+                continue
+            symlink_components = [(path, item) for path, item in components if item is not None and stat.S_ISLNK(item.st_mode)]
+            if symlink_components:
+                link_path, _ = symlink_components[0]
+                if strategy == "symlink" and not writable and not sensitive and link_path == target:
+                    try:
+                        correct = Path(os.path.realpath(target)) == source.resolve(strict=True)
+                    except OSError:
+                        correct = False
+                    status = STATUS_PASS if correct else STATUS_FAIL
+                    report.add("security", f"config-{name}-readonly-link", status, f"allowed read-only symlink {'matches source' if correct else 'has wrong source'}: {target}")
+                    findings += int(not correct)
+                else:
+                    findings += 1
+                    points_repo = _inside(link_path, root)
+                    label = "repository-pointing writable/sensitive root symlink" if link_path == target and points_repo and (writable or sensitive) else "unexpected symlink in managed path"
+                    report.add("security", f"config-{name}-link-boundary", STATUS_FAIL, f"{label}: {link_path}", f"运行 dotf {mod_name} -c --dry-run；迁移只 unlink 链接，不跟随内容")
+                continue
+            try:
+                target_item = target.lstat()
+            except FileNotFoundError:
+                continue
             except OSError as exc:
                 findings += 1
-                report.add("security", f"config-{name}-walk", STATUS_FAIL, f"cannot safely inspect managed tree: {target} ({exc})")
-        if sensitive and _mode_is_broad(target_item):
-            findings += 1
-            report.add("security", f"config-{name}-root-permission", STATUS_FAIL, f"broad sensitive mode {stat.S_IMODE(target_item.st_mode):04o}: {target}", "收紧为目录 0700/普通文件 0600 后重试")
+                report.add("security", f"config-{name}-lstat", STATUS_FAIL, f"cannot inspect target: {target} ({exc})")
+                continue
+            if stat.S_ISDIR(target_item.st_mode):
+                ignored = tuple(config.get("preserve") or ()) + tuple(config.get("exclude") or ())
+                try:
+                    for path, item in _walk_nofollow(target, ignored):
+                        relative = path.relative_to(target).as_posix()
+                        managed_path = not _relative_rule_match(relative, ignored)
+                        if stat.S_ISLNK(item.st_mode) and managed_path:
+                            findings += 1
+                            report.add("security", f"config-{name}-internal-link", STATUS_FAIL, f"unexpected internal symlink: {path}", f"运行 dotf {mod_name} -c --dry-run")
+                        if sensitive and _mode_is_broad(item):
+                            findings += 1
+                            report.add("security", f"config-{name}-permission-{path.name}", STATUS_FAIL, f"broad sensitive mode {stat.S_IMODE(item.st_mode):04o}: {path}", "收紧为目录 0700/普通文件 0600 后重试")
+                except OSError as exc:
+                    findings += 1
+                    report.add("security", f"config-{name}-walk", STATUS_FAIL, f"cannot safely inspect managed tree: {target} ({exc})")
+            if sensitive and _mode_is_broad(target_item):
+                findings += 1
+                report.add("security", f"config-{name}-root-permission", STATUS_FAIL, f"broad sensitive mode {stat.S_IMODE(target_item.st_mode):04o}: {target}", "收紧为目录 0700/普通文件 0600 后重试")
     report.add("security", "registry-boundaries", STATUS_PASS if findings == 0 else STATUS_FAIL, f"registry targets audited={audited} findings={findings}")
 
 
@@ -755,43 +763,40 @@ def check_declared_formats(root: Path, report: DoctorReport, *, home: Path) -> N
     checked = malformed = 0
     seen: set[Path] = set()
     for module in modules:
-        config = module.get("config")
-        if not isinstance(config, dict):
-            continue
-        name = str(module.get("name") or "unknown")
-        try:
-            targets = _source_format_targets(root, home, config)
-        except OSError as exc:
-            report.add("security", f"format-{name}-source", STATUS_FAIL, f"cannot inspect declared source formats ({type(exc).__name__})")
-            continue
-        for target in targets:
-            if target in seen:
+        for name, config in _iter_module_configs(module):
+            try:
+                targets = _source_format_targets(root, home, config)
+            except OSError as exc:
+                report.add("security", f"format-{name}-source", STATUS_FAIL, f"cannot inspect declared source formats ({type(exc).__name__})")
                 continue
-            seen.add(target)
-            try:
-                assert_no_symlinks(home, target, missing_ok=False)
-                fd = open_nofollow(home, target)
-            except FileNotFoundError:
-                continue
-            except (OSError, PathBoundaryError):
-                continue  # link-boundary audit owns this state
-            try:
-                chunks: list[bytes] = []
-                while True:
-                    block = os.read(fd, 1024 * 1024)
-                    if not block:
-                        break
-                    chunks.append(block)
-                payload = b"".join(chunks)
-            finally:
-                os.close(fd)
-            checked += 1
-            try:
-                _parse_document(target, payload)
-            except (UnicodeError, ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError, Exception) as exc:
-                # PyYAML exceptions do not share a stable base when bootstrap vendors it.
-                malformed += 1
-                report.add("security", f"format-{name}-{malformed}", STATUS_FAIL, f"malformed {target.suffix.lstrip('.').upper()}: {target} (parse category {type(exc).__name__}; content omitted)", "修复格式；原文件已保留")
+            for target in targets:
+                if target in seen:
+                    continue
+                seen.add(target)
+                try:
+                    assert_no_symlinks(home, target, missing_ok=False)
+                    fd = open_nofollow(home, target)
+                except FileNotFoundError:
+                    continue
+                except (OSError, PathBoundaryError):
+                    continue  # link-boundary audit owns this state
+                try:
+                    chunks: list[bytes] = []
+                    while True:
+                        block = os.read(fd, 1024 * 1024)
+                        if not block:
+                            break
+                        chunks.append(block)
+                    payload = b"".join(chunks)
+                finally:
+                    os.close(fd)
+                checked += 1
+                try:
+                    _parse_document(target, payload)
+                except (UnicodeError, ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError, Exception) as exc:
+                    # PyYAML exceptions do not share a stable base when bootstrap vendors it.
+                    malformed += 1
+                    report.add("security", f"format-{name}-{malformed}", STATUS_FAIL, f"malformed {target.suffix.lstrip('.').upper()}: {target} (parse category {type(exc).__name__}; content omitted)", "修复格式；原文件已保留")
     report.add("security", "declared-formats", STATUS_PASS if malformed == 0 else STATUS_FAIL, f"declared formats checked={checked} malformed={malformed}")
 
 

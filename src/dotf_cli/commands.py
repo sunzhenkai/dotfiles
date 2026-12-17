@@ -64,6 +64,7 @@ def cmd_status(ctx: Ctx, argv: list[str]) -> int:
     os.environ["DOTF_STATUS_MODE"] = "1"
     os.environ["DOTF_YES"] = "1"
     ctx.yes = True
+    ctx.continue_on_error = True
 
     header = (
         term.paint("▸", "accent")
@@ -314,44 +315,30 @@ def cmd_tui(ctx: Ctx, argv: list[str]) -> int:
 
 
 def cmd_retry(ctx: Ctx) -> int:
-    report = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1"; dotf_report_load',
-            "_",
-            str(SCRIPTS_DIR / "lib" / "report.sh"),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if report.returncode != 0:
-        sys.stderr.write(report.stderr)
-        raise DotfError("env", "无法加载最近执行报告")
+    from dotf_core import executor, retry_plan
 
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-        f.write(report.stdout)
-        report_file = f.name
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".plan", delete=False) as f:
-        plan_file = f.name
     try:
-        proc = subprocess.run(
-            ["python3", "-m", "dotf_core.retry_plan", report_file, plan_file],
-            env=python_env(),
-        )
-        if proc.returncode != 0:
-            raise DotfError("plan", "无法从报告中重建失败计划")
-        os.environ["DOTF_YES"] = "1"
-        rc = subprocess.run(
-            ["bash", str(SCRIPTS_DIR / "run_plan.sh"), "--yes", "--plan-file", plan_file]
-        ).returncode
-        if rc != 0:
-            raise DotfError("handler", f"重试执行失败（退出码 {rc}）", reported=True, rc=rc)
-    finally:
-        os.unlink(report_file)
-        os.unlink(plan_file)
+        document, count = retry_plan.build_retry_document()
+    except retry_plan.RetryPlanError as exc:
+        print(str(exc), file=sys.stderr)
+        raise DotfError(
+            "plan" if exc.rc == 1 else "env",
+            "无法从报告中重建失败计划",
+            reported=True,
+            rc=exc.rc,
+        ) from exc
+
+    print(f"将重试 {count} 个失败动作")
+    sys.stdout.flush()
+    rc = executor.execute_plan(
+        document,
+        assume_yes=True,
+        json_out=ctx.json,
+        continue_on_error=ctx.continue_on_error,
+        repo_root=REPO_ROOT,
+    )
+    if rc != 0:
+        raise DotfError("handler", f"重试执行失败（退出码 {rc}）", reported=True, rc=rc)
     return 0
 
 
@@ -765,6 +752,16 @@ def _head() -> str:
     ).stdout.strip()
 
 
+def _stash_ref() -> str:
+    proc = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "refs/stash"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
 def _protective_pull() -> str:
     """stash → pull → pop。返回拉取前的 HEAD（用于比对是否有新提交）。"""
     def dirty() -> bool:
@@ -785,9 +782,10 @@ def _protective_pull() -> str:
     stashed = False
     if dirty():
         print("检测到未提交的改动，执行 stash...")
-        if _git("stash").returncode != 0:
+        stash_before = _stash_ref()
+        if _git("stash", "push", "-u", "-m", "dotf-pull-auto").returncode != 0:
             raise DotfError("env", "错误: git stash 失败")
-        stashed = True
+        stashed = _stash_ref() != stash_before
 
     print("拉取最新代码...")
     if _git("pull").returncode != 0:

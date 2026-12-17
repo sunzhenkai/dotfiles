@@ -24,11 +24,44 @@ from ensure_pyyaml import ensure_yaml  # noqa: E402
 yaml = ensure_yaml()
 
 ROOT = Path(__file__).resolve().parents[2]
-REGISTRY_PATH = Path(os.environ.get("DOTF_REGISTRY_PATH", str(ROOT / "modules.yaml")))
-PROFILES_PATH = Path(os.environ.get("DOTF_PROFILES_PATH", str(ROOT / "profiles.yaml")))
+_DEFAULT_REGISTRY_PATH = ROOT / "modules.yaml"
+_DEFAULT_PROFILES_PATH = ROOT / "profiles.yaml"
+_DEFAULT_HANDLERS_DIR = ROOT / "scripts" / "modules"
+REGISTRY_PATH = Path(os.environ.get("DOTF_REGISTRY_PATH", str(_DEFAULT_REGISTRY_PATH)))
+PROFILES_PATH = Path(os.environ.get("DOTF_PROFILES_PATH", str(_DEFAULT_PROFILES_PATH)))
 HANDLERS_DIR = Path(
-    os.environ.get("DOTF_HANDLERS_DIR", str(ROOT / "scripts" / "modules"))
+    os.environ.get("DOTF_HANDLERS_DIR", str(_DEFAULT_HANDLERS_DIR))
 )
+_INITIAL_REGISTRY_PATH = REGISTRY_PATH
+_INITIAL_PROFILES_PATH = PROFILES_PATH
+_INITIAL_HANDLERS_DIR = HANDLERS_DIR
+
+
+def effective_registry_path(path: Path | None = None) -> Path:
+    if path is not None:
+        return path
+    if REGISTRY_PATH != _INITIAL_REGISTRY_PATH:
+        return REGISTRY_PATH
+    env = os.environ.get("DOTF_REGISTRY_PATH")
+    return Path(env) if env else _DEFAULT_REGISTRY_PATH
+
+
+def effective_profiles_path(path: Path | None = None) -> Path:
+    if path is not None:
+        return path
+    if PROFILES_PATH != _INITIAL_PROFILES_PATH:
+        return PROFILES_PATH
+    env = os.environ.get("DOTF_PROFILES_PATH")
+    return Path(env) if env else _DEFAULT_PROFILES_PATH
+
+
+def effective_handlers_dir(path: Path | None = None) -> Path:
+    if path is not None:
+        return path
+    if HANDLERS_DIR != _INITIAL_HANDLERS_DIR:
+        return HANDLERS_DIR
+    env = os.environ.get("DOTF_HANDLERS_DIR")
+    return Path(env) if env else _DEFAULT_HANDLERS_DIR
 
 # 模块物种：artifact 为保留值（未来制品型模块），当前校验拒绝
 MODULE_KINDS = frozenset({"binary", "config"})
@@ -186,7 +219,7 @@ def module_extra_configs(mod: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def load_registry(path: Path | None = None) -> list[dict[str, Any]]:
-    reg_path = path or REGISTRY_PATH
+    reg_path = effective_registry_path(path)
     with reg_path.open(encoding="utf-8") as f:
         try:
             data = yaml.load(f, Loader=_UniqueKeyLoader) or {}
@@ -200,7 +233,7 @@ def load_registry(path: Path | None = None) -> list[dict[str, Any]]:
 
 def load_profiles(path: Path | None = None) -> dict[str, Any]:
     """返回 {version, default, profiles: {name: {desc, modules, includes}}}."""
-    prof_path = path or PROFILES_PATH
+    prof_path = effective_profiles_path(path)
     if not prof_path.is_file():
         return {"version": 1, "default": None, "profiles": {}}
     with prof_path.open(encoding="utf-8") as f:
@@ -368,7 +401,7 @@ def filter_modules(
 
 
 def handler_path(name: str, action: str) -> Path:
-    return HANDLERS_DIR / name / f"{action}.sh"
+    return effective_handlers_dir() / name / f"{action}.sh"
 
 
 def handler_exists(name: str, action: str) -> bool:
@@ -618,6 +651,7 @@ def validate_registry(
     profiles_data: dict[str, Any] | None = None,
     strict_handlers: bool | None = None,
     handlers_dir: Path | None = None,
+    check_orphan_handlers: bool | None = None,
 ) -> list[str]:
     """返回错误列表；空列表表示通过。"""
     errors: list[str] = []
@@ -629,7 +663,7 @@ def validate_registry(
             "true",
             "yes",
         }
-    hdir = handlers_dir or HANDLERS_DIR
+    hdir = effective_handlers_dir(handlers_dir)
 
     names: list[str] = []
     by_name: dict[str, dict[str, Any]] = {}
@@ -728,6 +762,31 @@ def validate_registry(
     for cycle in _find_cycles(dep_graph):
         errors.append("模块依赖环: " + " -> ".join(cycle))
 
+    # 跨模块 config target 不得重叠（含 extra_configs）
+    global_targets: list[tuple[str, str]] = []
+    for name, mod in by_name.items():
+        cfg = mod.get("config")
+        if isinstance(cfg, dict) and isinstance(cfg.get("target"), str) and cfg["target"]:
+            tgt = cfg["target"]
+            for prev_label, prev_tgt in global_targets:
+                if _targets_overlap(prev_tgt, tgt):
+                    errors.append(
+                        f"{name}: config target {tgt!r} 与 {prev_label} target {prev_tgt!r} 目标重叠"
+                    )
+            global_targets.append((name, tgt))
+        for entry in module_extra_configs(mod):
+            tgt = entry.get("target")
+            cfg_id = entry.get("id", "?")
+            if isinstance(tgt, str) and tgt:
+                for prev_label, prev_tgt in global_targets:
+                    if prev_label.startswith(f"{name}.") or prev_label == name:
+                        continue
+                    if _targets_overlap(prev_tgt, tgt):
+                        errors.append(
+                            f"{name}.extra_configs[{cfg_id}]: target {tgt!r} 与 {prev_label} target {prev_tgt!r} 目标重叠"
+                        )
+                global_targets.append((f"{name}.extra_configs[{cfg_id}]", tgt))
+
     # 别名不得与任何模块名或其它模块的别名冲突
     alias_owners: dict[str, str] = {}
     for name, mod in by_name.items():
@@ -818,6 +877,19 @@ def validate_registry(
                     msg = f"{name}: 存在处理器 {action}.sh 但未声明能力"
                     if strict_handlers:
                         errors.append(msg)
+
+        if check_orphan_handlers is None:
+            check_orphan_handlers = bool(strict_handlers) and (
+                hdir.resolve() == _DEFAULT_HANDLERS_DIR.resolve()
+            )
+        if check_orphan_handlers and hdir.is_dir():
+            for mod_dir in sorted(hdir.iterdir()):
+                if not mod_dir.is_dir() or mod_dir.name.startswith("."):
+                    continue
+                if mod_dir.name not in by_name and any(mod_dir.glob("*.sh")):
+                    errors.append(
+                        f"{mod_dir.name}: 存在未在 modules.yaml 注册的孤儿处理器目录 scripts/modules/{mod_dir.name}"
+                    )
 
     return errors
 

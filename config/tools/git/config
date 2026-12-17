@@ -1,0 +1,8 @@
+[pull]
+	rebase = false
+[init]
+	defaultBranch = main
+[merge]
+	conflictStyle = zdiff3
+[diff]
+	colorMoved = default

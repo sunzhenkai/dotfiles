@@ -132,8 +132,23 @@ def generate_openspec_skills(destination: Path, *, openspec: Path) -> Path:
     return skills
 
 
-def _openspec_cache_key(openspec: Path) -> Optional[str]:
-    """Compute a cache key from `openspec --version` and resolved binary stat."""
+def _openspec_profile_sig(home: Optional[Path]) -> str:
+    """Hash user OpenSpec config so profile/workflow changes invalidate the cache."""
+    if home is None:
+        return ""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    cfg_root = Path(xdg).expanduser() if xdg else home / ".config"
+    cfg_file = cfg_root / "openspec" / "config.json"
+    try:
+        if cfg_file.is_file() and not cfg_file.is_symlink():
+            return hashlib.sha256(cfg_file.read_bytes()).hexdigest()[:16]
+    except OSError:
+        pass
+    return ""
+
+
+def _openspec_cache_key(openspec: Path, *, home: Optional[Path] = None) -> Optional[str]:
+    """Compute a cache key from `openspec --version`, resolved binary stat, and user profile config."""
     try:
         completed = subprocess.run(
             [str(openspec), "--version"],
@@ -149,12 +164,13 @@ def _openspec_cache_key(openspec: Path) -> Optional[str]:
     version = (completed.stdout or completed.stderr or "").strip()
     if not version:
         return None
+    profile_sig = _openspec_profile_sig(home)
     try:
         resolved = openspec.resolve()
         st = resolved.stat()
-        sig = f"v1\0{version}\0{resolved}\0{st.st_mtime_ns}\0{st.st_size}"
+        sig = f"v2\0{version}\0{resolved}\0{st.st_mtime_ns}\0{st.st_size}\0{profile_sig}"
     except OSError:
-        sig = f"v1\0{version}\0{openspec}"
+        sig = f"v2\0{version}\0{openspec}\0{profile_sig}"
     return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:32]
 
 
@@ -190,9 +206,10 @@ def _resolve_cached_openspec_skills(
     home: Path,
     generate=generate_openspec_skills,
     cache_root: Optional[Path] = None,
+    dry_run: bool = False,
 ) -> Optional[Path]:
     """Return cached OpenSpec skills dir, generating and atomically publishing on miss."""
-    key = _openspec_cache_key(openspec)
+    key = _openspec_cache_key(openspec, home=home)
     if key is None:
         return None
     root = cache_root if cache_root is not None else dotf_state_dir(home) / OPENSPEC_CACHE_DIRNAME
@@ -202,6 +219,8 @@ def _resolve_cached_openspec_skills(
     cached_skills = entry / "skills"
     if not entry.is_symlink() and _is_valid_cached_skills(cached_skills):
         return cached_skills
+    if dry_run:
+        return None
 
     try:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -373,7 +392,7 @@ def install_openspec_skills(
         if generate is generate_openspec_skills and destinations:
             cache_home = home_for_target(destinations[0][1])
             cached_source = _resolve_cached_openspec_skills(
-                command, home=cache_home, generate=generate
+                command, home=cache_home, generate=generate, dry_run=dry_run
             )
             if cached_source is not None:
                 return _apply_all(cached_source)

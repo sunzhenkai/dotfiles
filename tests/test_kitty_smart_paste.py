@@ -518,11 +518,11 @@ def test_plain_text_paste_skips_senv_and_filter_fast_path(tmp_path: Path) -> Non
         assert sp.filter_dropped_paste("hello world\nline 2") == "hello world\nline 2"
     cfg_mock.assert_not_called()
 
-    # 3. _load_senv_env 跨模块 exec 复用进程级 os.environ 缓存
+    # 3. _load_senv_env 跨模块 exec 复用 0600 私有缓存文件，不向 os.environ 泄漏凭据
     sp._SENV_CACHE["expires"] = 0.0
     sp._SENV_CACHE["data"] = {}
     with (
-        mock.patch.dict(sp.os.environ, {}, clear=True),
+        mock.patch.dict(sp.os.environ, {"XDG_CACHE_HOME": str(tmp_path / "cache")}, clear=True),
         mock.patch.object(sp, "find_executable", return_value="/usr/local/bin/senv"),
         mock.patch.object(
             sp.subprocess,
@@ -532,12 +532,14 @@ def test_plain_text_paste_skips_senv_and_filter_fast_path(tmp_path: Path) -> Non
     ):
         first = sp._load_senv_env(ttl_seconds=60.0)
         assert first == {"KITTY_SMART_PASTE_BUCKET": "cached-b"}
+        assert sp.SENV_CACHE_ENV not in sp.os.environ
         assert run_mock.call_count == 1
-        # 模拟 Kitty 重新 exec 清空模块全局缓存，但进程环境变量仍在
+        # 模拟 Kitty 重新 exec 清空模块全局缓存，但 0600 缓存文件仍在
         sp._SENV_CACHE["expires"] = 0.0
         sp._SENV_CACHE["data"] = {}
         second = sp._load_senv_env(ttl_seconds=60.0)
         assert second == {"KITTY_SMART_PASTE_BUCKET": "cached-b"}
+        assert sp.SENV_CACHE_ENV not in sp.os.environ
         assert run_mock.call_count == 1
 
 

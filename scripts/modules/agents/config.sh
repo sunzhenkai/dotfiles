@@ -15,6 +15,7 @@ dotf_registry_config 2>&1 | tee "$registry_log"
 registry_rc=${PIPESTATUS[0]}
 set -euo pipefail
 if [ "$registry_rc" -ne 0 ]; then
+  rm -f "$registry_log"
   dotf_result_failed "agents registry config failed"
   exit 1
 fi

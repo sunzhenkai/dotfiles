@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ROOTS = ("agents/skills", "agents/instructions")
+DEFAULT_ROOTS = ("agents/skills", "agents/instructions", ".agents/skills")
 
 _TEXT_SUFFIXES = {
     ".md", ".yaml", ".yml", ".json", ".toml", ".txt", ".sh", ".py", ".mdc", "",

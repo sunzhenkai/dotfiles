@@ -661,64 +661,6 @@ class ConfigManifestLock:
             self.fd = None
 
 
-def coordinated_manifest_payload(
-    *,
-    updates: Mapping[str, tuple[str, bytes, bytes]],
-    releases: Mapping[str, str],
-    home: os.PathLike[str] | str,
-    state_home: os.PathLike[str] | str,
-    run_id: str,
-) -> tuple[Path, bytes] | None:
-    """Refresh or release config ownership for an external transaction.
-
-    The caller must hold ``ConfigManifestLock`` and commit the returned
-    manifest payload atomically with the target bytes.
-    """
-    home_path = Path(home).absolute()
-    state_path = Path(state_home).absolute()
-    manifest, _digest = _read_manifest(home_path, state_path)
-    by_target = {item.target: item for item in manifest.items}
-    changed = False
-    for raw_target, owner in releases.items():
-        target = str(Path(raw_target).absolute())
-        prior = by_target.get(target)
-        if prior is None:
-            continue
-        if prior.owner != owner:
-            raise ConfigConflictError(f"coordinated target has foreign ownership: {target}")
-        del by_target[target]
-        changed = True
-    for raw_target, (owner, current_content, installed_content) in updates.items():
-        target = str(Path(raw_target).absolute())
-        prior = by_target.get(target)
-        if prior is None:
-            continue
-        if prior.owner != owner:
-            raise ConfigConflictError(f"coordinated target has foreign ownership: {target}")
-        if _sha256(current_content) != prior.installed_hash:
-            raise ConfigConflictError(f"coordinated target was modified locally: {target}")
-        installed_hash = _sha256(installed_content)
-        updated = replace(
-            prior,
-            expected_hash=installed_hash,
-            installed_hash=installed_hash,
-            run_id=run_id,
-        )
-        if updated != prior:
-            by_target[target] = updated
-            changed = True
-    if not changed:
-        return None
-    items = tuple(sorted(by_target.values(), key=lambda item: item.target))
-    next_value = ManagedManifest(
-        schema_version=MANIFEST_SCHEMA_VERSION,
-        kind="managed-manifest",
-        generated_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        items=items,
-    )
-    return _manifest_paths(home_path, state_path)[1], _serialize_manifest(next_value)
-
-
 def config_manifest_has_owners(
     *,
     target_owners: Mapping[str, str],

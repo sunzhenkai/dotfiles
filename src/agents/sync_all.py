@@ -124,7 +124,7 @@ def _run_skills(
     on_takeover: OnTakeover,
     verbose: bool,
 ) -> StageResult:
-    from sync import install_shims, summarize, sync_skills
+    from sync import summarize, sync_skills
 
     try:
         outcomes = sync_skills(
@@ -146,8 +146,6 @@ def _run_skills(
         detail = summarize(outcomes) or "failed"
         print(f"error: skills: {detail}", file=sys.stderr, flush=True)
         return StageResult("skills", rc, detail)
-    print("==> shims", flush=True)
-    install_shims(root, dry_run=dry_run)
     return StageResult("skills", 0)
 
 

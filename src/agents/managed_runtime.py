@@ -161,6 +161,7 @@ class SkillsPlan:
     on_conflict: OnConflict = "block"
     on_takeover: OnTakeover = "skip"
     isolate_by_skill: bool = False
+    skill_dirs: tuple[tuple[str, str], ...] | None = None
 
     @property
     def conflicts(self) -> tuple[RuntimeOperation, ...]:
@@ -504,7 +505,13 @@ def _read_manifest(home: Path, state_home: Path) -> _ManifestSnapshot:
     return _ManifestSnapshot("ok", manifest, _sha256(raw), mode)
 
 
-def _inspect_target(home: Path, target_root: Path, target: Path) -> _Actual:
+def _inspect_target(
+    home: Path,
+    target_root: Path,
+    target: Path,
+    *,
+    allow_intermediate_symlink: bool = True,
+) -> _Actual:
     """Inspect target without following symlinks; distinguish root boundary vs inside links."""
     try:
         confined_root = assert_path_confined(home, target_root)
@@ -529,9 +536,11 @@ def _inspect_target(home: Path, target_root: Path, target: Path) -> _Actual:
             return _Actual("missing", None)
         except OSError as exc:
             return _Actual("unsafe", None, str(exc))
-        if stat.S_ISLNK(st.st_mode):
-            return _Actual("symlink", None, f"symlink: {current}")
         is_leaf = index == len(parts) - 1
+        if stat.S_ISLNK(st.st_mode):
+            if not is_leaf and not allow_intermediate_symlink:
+                return _Actual("unsafe", None, f"target parent is a symlink: {current}")
+            return _Actual("symlink", None, f"symlink: {current}")
         if not is_leaf:
             if not stat.S_ISDIR(st.st_mode):
                 return _Actual("unsafe", None, f"target parent is not a directory: {current}")
@@ -651,6 +660,11 @@ def compile_skills_plan(
         base_home, (target_root or base_home / ".agents" / "skills").expanduser().absolute()
     )
     resolved_source_root = (source_root or repo / "agents" / "skills").expanduser().absolute()
+    stored_skill_dirs = (
+        tuple(sorted((sid, str(sdir.expanduser().absolute())) for sid, sdir in skill_dirs.items()))
+        if skill_dirs is not None
+        else None
+    )
     expected = collect_runtime_files(
         repo, base_home, base_target, render_skill,
         source_root=resolved_source_root,
@@ -675,6 +689,7 @@ def compile_skills_plan(
         on_takeover=on_takeover,
         outside_root_message="stale manifest target is outside the skills root",
         isolate_by_skill=True,
+        skill_dirs=stored_skill_dirs,
     )
 
 
@@ -694,6 +709,7 @@ def compile_owned_plan(
     on_takeover: OnTakeover = "skip",
     outside_root_message: str = "stale manifest target is outside the owned root",
     isolate_by_skill: bool = False,
+    skill_dirs: tuple[tuple[str, str], ...] | None = None,
 ) -> SkillsPlan:
     """Compile ownership decisions for an explicit set of HOME files."""
     snapshot = _read_manifest(home, state)
@@ -708,14 +724,20 @@ def compile_owned_plan(
 
     if snapshot.status == "malformed":
         for item in expected:
-            actual = _inspect_target(home, target_root, Path(item.target))
+            actual = _inspect_target(
+                home, target_root, Path(item.target),
+                allow_intermediate_symlink=isolate_by_skill,
+            )
             operations.append(_conflict(
                 item.target, item.source_identity, item.expected_hash, actual, None,
                 "agents manifest is malformed or incompatible", item, None, **kw,
             ))
     else:
         for item in expected:
-            actual = _inspect_target(home, target_root, Path(item.target))
+            actual = _inspect_target(
+                home, target_root, Path(item.target),
+                allow_intermediate_symlink=isolate_by_skill,
+            )
             prior = prior_by_target.get(item.target)
             if prior is None:
                 if actual.state == "missing":
@@ -803,7 +825,10 @@ def compile_owned_plan(
                     prior.installed_hash, outside_root_message, None, prior, **kw,
                 ))
                 continue
-            actual = _inspect_target(home, target_root, normalized)
+            actual = _inspect_target(
+                home, target_root, normalized,
+                allow_intermediate_symlink=isolate_by_skill,
+            )
             if actual.state == "unsafe":
                 operations.append(_conflict(
                     prior.target, prior.source_identity, None, actual, prior.installed_hash,
@@ -856,6 +881,7 @@ def compile_owned_plan(
         on_conflict,
         on_takeover,
         isolate_by_skill,
+        skill_dirs,
     )
 
 
@@ -943,13 +969,19 @@ def apply_skills_plan(
     """Apply a skills plan under the Agent manifest lock."""
 
     def compile_current() -> SkillsPlan:
+        rebuilt_skill_dirs = (
+            {sid: Path(sdir) for sid, sdir in plan.skill_dirs}
+            if plan.skill_dirs is not None
+            else None
+        )
         return compile_skills_plan(
             Path(plan.repo_root),
             render_skill,
             home=Path(plan.home),
             state_home=Path(plan.state_home),
             target_root=Path(plan.target_root),
-            source_root=Path(plan.source_root),
+            source_root=None if rebuilt_skill_dirs is not None else Path(plan.source_root),
+            skill_dirs=rebuilt_skill_dirs,
             owner_prefix=plan.owner_prefix,
             identity_prefix=plan.identity_prefix,
             include_unlisted=plan.include_unlisted,
