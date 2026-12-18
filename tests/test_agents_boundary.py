@@ -8,8 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import isolate_agents_sync_for_test
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "agents"))
 from common import TOOLS  # noqa: E402
@@ -179,8 +177,7 @@ def test_skills_sync_targets_shared_agents_dir(tmp_home: Path) -> None:
         assert any(dest.startswith(str(prefix)) for prefix in allowed), dest
 
 
-def test_dotf_agents_config_executes_skills_sync(tmp_home: Path) -> None:
-    isolate_agents_sync_for_test(tmp_home)
+def test_dotf_agents_config_executes_instructions_bridge_and_openspec_sync(tmp_home: Path) -> None:
     env = os.environ.copy()
     env["HOME"] = str(tmp_home)
     env["XDG_STATE_HOME"] = str(tmp_home / ".local" / "state")
@@ -200,10 +197,11 @@ def test_dotf_agents_config_executes_skills_sync(tmp_home: Path) -> None:
     )
     assert r.returncode == 0, r.stderr + r.stdout
     assert "--- instructions ---" in r.stdout
-    assert "--- skills ---" in r.stdout
-    assert "planning…" in r.stdout
+    assert "--- antigravity bridge ---" in r.stdout
     assert "--- openspec skills ---" in r.stdout
+    assert "--- skills ---" not in r.stdout
+    assert "--- default skills ---" not in r.stdout
     assert (tmp_home / ".agents" / "AGENTS.md").is_file()
-    assert (tmp_home / ".agents" / "skills" / "taskrail" / "SKILL.md").is_file()
-    assert (tmp_home / ".claude" / "skills" / "taskrail" / "SKILL.md").is_file()
+    assert (tmp_home / ".config" / "dotf" / "managed" / "agents-instructions.yaml").is_file()
+    assert not (tmp_home / ".agents" / "skills" / "dotfiles").exists()
     assert not (tmp_home / ".kiro").exists()

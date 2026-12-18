@@ -1,6 +1,6 @@
 ---
 name: dotfiles
-description: 用 dotf 管理开发环境：新机初始化（bootstrap / dotf init / profile）、按需安装或配置模块（dotf <mod> -i/-c/-ic、dotf -a）、模块配置漂移对账（dotf config --check/--apply）、整体体检与诊断（dotf status、dotf <mod> -d）、重试失败动作（dotf retry）、同步 agent skills 与全局指令（dotf agents -c），以及本仓开发改动（make registry validate / test / ci、skills.lock 重锁）。在用户要求装机、初始化、setup、装某工具、配某模块、补装、全量装、体检、检查环境、诊断、看看缺啥、跑 doctor、重试、同步 skills、配置漂移对账，或在 dotfiles 仓提交改动时使用。多用户/共用开发机默认走用户级；系统级动作（sudo / chsh / 改 /etc / 加 docker 组）必须显式确认。
+description: 用 dotf 管理开发环境：新机初始化（bootstrap / dotf init / profile）、按需安装或配置模块（dotf <mod> -i/-c/-ic、dotf -a）、模块配置漂移对账（dotf config --check/--apply）、整体体检与诊断（dotf status、dotf <mod> -d）、重试失败动作（dotf retry）、同步全局指令 / Antigravity 桥接 / OpenSpec skills（dotf agents -c），以及本仓开发改动（make registry validate / test / ci）。通用 Agent Skill 分发已统一迁往 senv skill。在用户要求装机、初始化、setup、装某工具、配某模块、补装、全量装、体检、检查环境、诊断、看看缺啥、跑 doctor、重试、同步全局指令、配置漂移对账，或在 dotfiles 仓提交改动时使用。多用户/共用开发机默认走用户级；系统级动作（sudo / chsh / 改 /etc / 加 docker 组）必须显式确认。
 ---
 
 # dotfiles
@@ -14,14 +14,14 @@ description: 用 dotf 管理开发环境：新机初始化（bootstrap / dotf in
 | 装 / 配 / 补装某个模块、全量装、跑 doctor、重试失败 | `references/install.md` |
 | 新机初始化、bootstrap、选 profile | `references/init.md` |
 | 体检、整体检查、看看缺啥、健康检查 | `references/check.md` |
-| 改本仓（模块、skill、编目、测试、lock） | `references/repo.md` |
+| 改本仓（模块、全局指令、dotfiles skill 源码、测试） | `references/repo.md` |
 | 共用性判定、系统级门禁、chsh、`~/.config/dotf/env.md` | `references/safety.md` |
 
 凡是会改系统状态的活，动手前都先读 `references/safety.md`：它给出这台机器属于 solo / shared-user / shared-home 的判定，以及 shared 下的门禁。
 
 ## 四条不变量
 
-1. **薄包装**：使用类操作不改 `modules.yaml`、不写临时安装脚本。执行一律走 `bin/dotf` 与 `scripts/bootstrap.sh`。仓库维护类改动（modules.yaml / handler / 编目）见 `references/repo.md`。
+1. **薄包装**：使用类操作不改 `modules.yaml`、不写临时安装脚本。执行一律走 `bin/dotf` 与 `scripts/bootstrap.sh`。仓库维护类改动（modules.yaml / handler）见 `references/repo.md`。
 2. **dry-run 优先**：任何改状态的动作先 `--dry-run` 让用户看计划；非 TTY 又没 `--yes` 时 dotf 会快速失败。
 3. **shared 门禁**：sudo、chsh、改 `/etc`、加 docker 组必须显式确认，能用户级就用户级。
 4. **回写台账**：`~/.config/dotf/env.md`（读时兼容回退 `~/.dotf-env.md`）记共用性判定、profile、已装模块、踩坑；不写密钥。
@@ -53,11 +53,11 @@ dotf retry                               # 重试最近报告里的 failed 动�
 dotf update                              # 拉仓库更新，并提示后续同步命令
 dotf outdated [target...] [--all] [--offline] [--json]   # 只读检查包版本（排除 SDK）
 dotf upgrade [target...] [--check|--dry-run|--yes|--json] # 升级非 SDK 包（系统包不 sudo）
-dotf agents -ic                          # agent CLI + skills / 全局指令同步
+dotf agents -ic                          # agent CLI + 全局指令 / Antigravity 桥接 / OpenSpec skills 同步
 dotf agents -d [--deep] [--json]         # 诊断（--deep 跑 L1，--json 脱敏）
-dotf agents skill apply|remove <id|alias>
-dotf skills -c | skills list | skills -i/-r
 ```
+
+- 通用 Agent Skill 分发已统一迁往 `senv skill`，`dotf` 不再维护 skill 编目或分发。
 
 - 模块没有 update 动作：对已有动作再跑一次就是 re-apply。`dotf update` 是独立命令（拉代码 + 提示 `dotf agents -c` 这类后续同步）。
 - 模块清单的权威来源是 `modules.yaml`；在仓库根用 `PYTHONPATH=src python3 -m dotf_core.registry list[ --filter-os][ --capability install|config|doctor]` 查。
@@ -66,5 +66,5 @@ dotf skills -c | skills list | skills -i/-r
 ## 装完、改完记得
 
 - 配置不自动传播：改了仓库里的 `config/` / `agents/vendors/` 要重跑 `dotf <module> -c`；跨模块先 `dotf config --check` 看漂移，再决定 `dotf config --apply`（旧软链 migration 需另加 `--migrate-links`）。
-- 本 skill 与全局 `AGENTS.md` 的源都在本仓 `agents/`（`agents/skills/dotfiles/`、`agents/instructions/`），改完要 `dotf agents -c` 才在本机生效。
+- 全局 `AGENTS.md` 的源在本仓 `agents/instructions/`，改完要 `dotf agents -c` 才在本机生效；本 skill 源码保留在 `agents/skills/dotfiles/`，由 `senv skill` 拉取并全局分发。
 - 结论回写台账：`~/.config/dotf/env.md` 的「已初始化模块」与「踩坑」。

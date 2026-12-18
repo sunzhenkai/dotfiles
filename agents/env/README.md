@@ -52,21 +52,19 @@ agents/env/
 
 ```shell
 dotf agents -c
-dotf agents skill apply grill-with-docs
-dotf agents skill remove grill-with-docs
 scripts/modules/agents/sync.sh all --dry-run
-PYTHONPATH=scripts python3 src/agents/doctor.py --verbose
+PYTHONPATH=src python3 src/agents/doctor.py --verbose
 ```
 
-Skill Desired Set = 一手 catalog ∪ 默认选中第三方 ∪ overlay `enabled_skills` − `disabled_skills`。apply / remove 只写本机 overlay，不改仓库编目或 lock。
+通用 Agent Skill 分发已统一迁往 `senv skill`，不再经本机 overlay 维护 Skill Desired Set。
 
 ## 本机覆盖
 
 ```shell
-PYTHONPATH=scripts python3 -m dotf_core.overlays init
+PYTHONPATH=src python3 -m dotf_core.overlays init
 ```
 
-命令只写 `${XDG_CONFIG_HOME:-$HOME/.config}/dotf/overlays/00-local.yaml`。多个 `*.yaml` 按 UTF-8 文件名字节序加载，mapping 递归合并，后文件的 scalar/list 替换前文件；所有文件在合并前后均严格校验。可覆盖默认 profile 与 Skill Desired Set（`enabled_skills` / `disabled_skills`）以及 Codex `local_toml`。未写新键时保持旧默认全量 sync。
+命令只写 `${XDG_CONFIG_HOME:-$HOME/.config}/dotf/overlays/00-local.yaml`。多个 `*.yaml` 按 UTF-8 文件名字节序加载，mapping 递归合并，后文件的 scalar/list 替换前文件；所有文件在合并前后均严格校验。可覆盖默认 profile 以及 Codex `local_toml`。旧机残留的 `agents.enabled_skills` / `agents.disabled_skills` 键在加载时兼容忽略，执行 `dotf overlay lint --fix` 可自动剥离。
 
 旧 `agents/env/local.yaml`、`local-*.yaml`、`local/*.yaml` 与 `agents/vendors/codex/config.local.toml` 仅作为只读迁移输入，读取时告警。显式迁移：
 
@@ -82,10 +80,10 @@ PYTHONPATH=scripts python3 -m dotf_core.overlays migrate
 
 ### Doctor 安全边界
 
-`PYTHONPATH=scripts python3 src/agents/doctor.py` 是唯一受支持的 Agent doctor CLI/renderer。Doctor 与 skills/instructions 同步共用 runtime ownership manifest 与 planner，并以相同 canonical checks 生成 text/JSON。
+`PYTHONPATH=src python3 src/agents/doctor.py` 是唯一受支持的 Agent doctor CLI/renderer。Doctor 与 instructions / OpenSpec 同步共用 runtime ownership manifest 与 planner，并以相同 canonical checks 生成 text/JSON。
 
 敏感备份默认保留 **7 天**。版本化策略位于 `agents/env/security.yaml` 的 `sensitive_backups.retention_days`，可在提交并审查该安全配置后覆盖。每个敏感备份目录可放置 `.dotf-backup.json` 元数据（`version: 1`、`sensitive: true`、带时区的 `created_at`）；doctor 只读取该元数据判断过期，不读取或打印备份内容。
 
-skills/instructions runtime sync 通过 managed ownership manifest 只更新 dotf 拥有的文件。unowned、local modification、unexpected symlink 或 malformed target 都是保守的 conflict/fail，用户内容保持不变；多目标写入先 staging 再提交，失败逆序 rollback，`failed-rollback` 时保留 journal 和备份供人工恢复。
+instructions / OpenSpec runtime sync 通过 managed ownership manifest 只更新 dotf 拥有的文件。unowned、local modification、unexpected symlink 或 malformed target 都是保守的 conflict/fail，用户内容保持不变；多目标写入先 staging 再提交，失败逆序 rollback，`failed-rollback` 时保留 journal 和备份供人工恢复。
 
 `security.yaml` 的 `scan.rule_version` 随每份 tracked secret scan 报告输出，CI 与运维据此判断结果由哪一版规则边界产生。

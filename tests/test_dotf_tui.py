@@ -14,11 +14,11 @@ from conftest import ROOT, run_dotf
 SCRIPTS = ROOT / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from dotf_tui.catalog import Selectable, list_agent_selectables, list_module_selectables  # noqa: E402
+from dotf_tui.catalog import Selectable, list_module_selectables  # noqa: E402
 from dotf_tui.plan_request import planner_argv  # noqa: E402
 
 
-def test_tui_catalog_hides_uninstall_and_openspec(tmp_home: Path) -> None:
+def test_tui_catalog_exposes_declared_module_actions(tmp_home: Path) -> None:
     modules = list_module_selectables("linux")
     nvim_actions = {item.action for item in modules if item.selector == "nvim"}
     grepom_actions = {item.action for item in modules if item.selector == "grepom"}
@@ -26,9 +26,6 @@ def test_tui_catalog_hides_uninstall_and_openspec(tmp_home: Path) -> None:
     assert "deconfig" in nvim_actions
     assert "uninstall" in grepom_actions
     assert "update" not in {item.action for item in modules}
-    agents = list_agent_selectables(ROOT, home=tmp_home)
-    assert all(not item.selector.endswith("openspec-apply-change") for item in agents)
-    assert any(item.selector == "skill:grill-with-docs" for item in agents)
 
 
 def test_dotf_without_args_is_help(tmp_home: Path) -> None:
@@ -88,14 +85,6 @@ def test_tui_and_cli_deconfig_plans_match(tmp_home: Path) -> None:
     assert left["plan_digest"] == right["plan_digest"]
 
 
-def test_skill_apply_dry_run_builds_plan(tmp_home: Path) -> None:
-    result = run_dotf("agents", "skill", "apply", "grill-with-docs", "--dry-run")
-    assert result.returncode == 0, result.stderr
-    assert "skill.apply" in result.stdout
-    leftover = list((tmp_home / ".config").rglob("*.yaml"))
-    assert leftover == []
-
-
 def test_help_lists_reverse_actions_and_tui(tmp_home: Path) -> None:
     result = run_dotf("-h")
     assert result.returncode == 0
@@ -103,4 +92,4 @@ def test_help_lists_reverse_actions_and_tui(tmp_home: Path) -> None:
     assert "--uninstall" in out
     assert "--deconfig" in out
     assert "dotf tui" in out
-    assert "skill apply" in out
+    assert "skill apply" not in out

@@ -29,11 +29,8 @@ OVERLAY_KIND = "dotf-overlay"
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 _TOP_KEYS = {"schema_version", "kind", "agents", "codex"}
-_AGENT_KEYS = {
-    "profile",
-    "enabled_skills",
-    "disabled_skills",
-}
+_DEPRECATED_AGENT_SKILL_KEYS = ("enabled_skills", "disabled_skills")
+_AGENT_KEYS = {"profile", *_DEPRECATED_AGENT_SKILL_KEYS}
 _CODEX_KEYS = {"local_toml"}
 
 
@@ -45,7 +42,6 @@ class OverlayError(ValueError):
 class OverlayCatalog:
     profiles: frozenset[str]
     tools: frozenset[str]
-    skills: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,16 +114,9 @@ def _validate_agents(value: Any, catalog: OverlayCatalog, label: str) -> dict[st
         profile = _string(profile, f"{label}.profile")
         if profile not in catalog.profiles:
             raise OverlayError(f"{label}.profile references unknown profile: {profile}")
-    for key in ("enabled_skills", "disabled_skills"):
-        if key not in agents:
-            continue
-        refs = _string_list(agents[key], f"{label}.{key}")
-        openspec = sorted(item for item in refs if item == "openspec" or item.startswith("openspec-"))
-        if openspec:
-            raise OverlayError(f"{label}.{key} rejects OpenSpec skills: {', '.join(openspec)}")
-        unknown = sorted(set(refs) - catalog.skills)
-        if unknown:
-            raise OverlayError(f"{label}.{key} references unknown or unlocked skills: {', '.join(unknown)}")
+    # Legacy enabled_skills / disabled_skills keys from older dotfiles versions
+    # are tolerated on load without raising OverlayError or consulting any skill
+    # catalog; `dotf overlay lint --fix` strips them cleanly.
     return agents
 
 
@@ -275,32 +264,7 @@ def catalog_from_repo(repo_root: Path) -> OverlayCatalog:
     return OverlayCatalog(
         profiles=frozenset(profiles),
         tools=frozenset(manifest.get("tools") or []),
-        skills=_skill_catalog_ids(repo_root),
     )
-
-
-def _skill_catalog_ids(repo_root: Path) -> frozenset[str]:
-    """Approved skill ids come from the unified catalog (its single source of
-    truth); the strict lock only gates install, not the overlay's vocabulary."""
-    catalog_path = repo_root / "agents" / "skills.yaml"
-    if not catalog_path.is_file() or catalog_path.is_symlink():
-        return frozenset()
-    raw = yaml.safe_load(catalog_path.read_text(encoding="utf-8")) or {}
-    ids: set[str] = set()
-    groups = raw.get("groups")
-    if isinstance(groups, dict):
-        for group in groups.values():
-            if not isinstance(group, dict):
-                continue
-            for member in group.get("skills") or []:
-                skill_id = member.get("id") if isinstance(member, dict) else member
-                if isinstance(skill_id, str) and skill_id and skill_id != "openspec" and not skill_id.startswith("openspec-"):
-                    ids.add(skill_id)
-                if isinstance(member, dict):
-                    for alias in member.get("aliases") or []:
-                        if isinstance(alias, str) and alias and alias != "openspec" and not alias.startswith("openspec-"):
-                            ids.add(alias)
-    return frozenset(ids)
 
 
 def _ensure_external_destination(repo_root: Path, destination: Path) -> None:
@@ -410,7 +374,7 @@ def lint_overlays(
     home: Path | None = None,
     fix: bool = False,
 ) -> tuple[list[str], list[Path]]:
-    """Inspect external overlays for null skill lists, retired skills, and duplicate codex TOML tables."""
+    """Inspect external overlays for deprecated skill keys and duplicate codex TOML tables."""
     import datetime
     import shutil
     from .atomic import atomic_write
@@ -442,22 +406,19 @@ def lint_overlays(
 
         agents = doc.get("agents")
         if isinstance(agents, dict):
-            for key in ("enabled_skills", "disabled_skills"):
+            agents_changed = False
+            for key in _DEPRECATED_AGENT_SKILL_KEYS:
                 if key not in agents:
                     continue
-                val = agents[key]
-                if val is None:
-                    issues.append(f"{path}: agents.{key} is null (expected list)")
-                    if fix:
-                        agents[key] = []
-                        changed = True
-                elif isinstance(val, list):
-                    retired = [s for s in val if isinstance(s, str) and s not in catalog.skills]
-                    if retired:
-                        issues.append(f"{path}: agents.{key} references retired/unknown skills: {', '.join(retired)}")
-                        if fix:
-                            agents[key] = [s for s in val if not (isinstance(s, str) and s not in catalog.skills)]
-                            changed = True
+                issues.append(
+                    f"{path}: agents.{key} is deprecated (skills are now managed by senv)"
+                )
+                if fix:
+                    agents.pop(key, None)
+                    agents_changed = True
+                    changed = True
+            if fix and agents_changed and not agents:
+                doc.pop("agents", None)
 
         codex = doc.get("codex")
         if isinstance(codex, dict) and isinstance(codex.get("local_toml"), str) and base_codex_tables:

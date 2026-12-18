@@ -6,8 +6,6 @@ kind: dotf-overlay
 agents:
   # Safe low-risk default.
   profile: research
-  enabled_skills: []
-  disabled_skills: []
 
 # Machine-specific Codex project trust may be stored as TOML text externally:
 # codex:

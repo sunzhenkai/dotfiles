@@ -17,7 +17,7 @@ from dotf_tui.app import (  # noqa: E402
     HelpModal,
     ModulesPane,
     ProgressModal,
-    SkillsPane,
+    StatusPane,
     TAB_IDS,
     format_action_status,
     format_row_cells,
@@ -25,7 +25,6 @@ from dotf_tui.app import (  # noqa: E402
 )
 from dotf_tui.state import (  # noqa: E402
     ModuleRow,
-    SkillRow,
     load_instructions,
 )
 
@@ -101,60 +100,6 @@ def test_format_row_cells_marks_selected():
     assert selection_mark(False) == "[ ]"
 
 
-def test_format_action_status_skill():
-    skill = format_action_status(SkillRow("grill-with-docs", "desired", True))
-    assert skill == "已选 0 │ a x"
-
-
-def test_skill_actions_always_pass_yes(home, monkeypatch):
-    """Skill 的 apply 与 remove 子进程都必须带 --yes 非交互执行。
-
-    remove 的确认已由 TUI ConfirmModal 完成；若子进程缺 --yes，
-    run_plan.sh 会读 /dev/tty 等待确认，在 Textual 接管终端时
-    永远读不到输入，动作卡死在“运行中”。
-    """
-    from dotf_tui.app import SelectedAction
-    from dotf_tui import state as tui_state
-
-    captured: list[tuple[str, SelectedAction]] = []
-
-    def fake_run(pane, actions):
-        for action in actions:
-            captured.append((type(pane).__name__, action))
-
-    def fake_confirm(pane, action, _prompt):
-        captured.append((type(pane).__name__, action))
-
-    monkeypatch.setattr(SkillsPane, "_run_with_progress", fake_run)
-    monkeypatch.setattr(SkillsPane, "_confirm_then_run", fake_confirm)
-    monkeypatch.setattr(
-        tui_state,
-        "load_skills",
-        lambda _root: [SkillRow("demo-skill", "desired", True)],
-    )
-
-    async def main():
-        app = DotfTuiApp(ROOT)
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            await pilot.press("2")
-            await pilot.pause()
-            assert isinstance(app.active_pane, SkillsPane)
-            await pilot.press("a")
-            await pilot.pause()
-            await pilot.press("x")
-            await pilot.pause()
-
-    _run(main())
-
-    assert [(pane, action.label) for pane, action in captured] == [
-        ("SkillsPane", "apply demo-skill"),
-        ("SkillsPane", "remove demo-skill"),
-    ]
-    for _pane, action in captured:
-        assert action.argv[-1] == "--yes"
-
-
 def test_format_action_status_readonly():
     text = format_action_status(None, readonly=True)
     assert text == "只读"
@@ -178,7 +123,7 @@ def test_tabs_visible_on_start(home):
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             tabs = app.query_one("#tabs", TabbedContent)
-            assert tabs.tab_count == 4
+            assert tabs.tab_count == 3
             assert tabs.active == "modules"
             assert isinstance(app.active_pane, ModulesPane)
 
@@ -195,8 +140,8 @@ def test_tab_cycles_categories(home):
             tabs = app.query_one("#tabs", TabbedContent)
             await pilot.press("tab")
             await pilot.pause()
-            assert tabs.active == "skills"
-            assert isinstance(app.active_pane, SkillsPane)
+            assert tabs.active == "status"
+            assert isinstance(app.active_pane, StatusPane)
             await pilot.press("shift+tab")
             await pilot.pause()
             assert tabs.active == "modules"
@@ -204,7 +149,7 @@ def test_tab_cycles_categories(home):
     _run(main())
 
 
-def test_digit_jumps_into_skills(home):
+def test_digit_jumps_into_status(home):
     async def main():
         from textual.widgets import TabbedContent
 
@@ -213,8 +158,8 @@ def test_digit_jumps_into_skills(home):
             await pilot.pause()
             await pilot.press("2")
             await pilot.pause()
-            assert app.query_one("#tabs", TabbedContent).active == "skills"
-            assert isinstance(app.active_pane, SkillsPane)
+            assert app.query_one("#tabs", TabbedContent).active == "status"
+            assert isinstance(app.active_pane, StatusPane)
 
     _run(main())
 
@@ -229,7 +174,7 @@ def test_h_l_switch_tabs(home):
             tabs = app.query_one("#tabs", TabbedContent)
             await pilot.press("l")
             await pilot.pause()
-            assert tabs.active == "skills"
+            assert tabs.active == "status"
             await pilot.press("h")
             await pilot.pause()
             assert tabs.active == "modules"
@@ -411,18 +356,6 @@ def test_vim_gg_and_G_jump(home):
     _run(main())
 
 
-def test_skills_render(home):
-    async def main():
-        app = DotfTuiApp(Path.cwd())
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            await pilot.press("2")
-            await pilot.pause()
-            assert isinstance(app.active_pane, SkillsPane)
-
-    _run(main())
-
-
 def test_status_and_conflicts_render(home):
     async def main():
         from textual.widgets import TabbedContent
@@ -430,11 +363,11 @@ def test_status_and_conflicts_render(home):
         app = DotfTuiApp(Path.cwd())
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             assert app.query_one("#tabs", TabbedContent).active == "status"
             assert "只读" in _bar_text(app)
-            await pilot.press("4")
+            await pilot.press("3")
             await pilot.pause()
             assert app.query_one("#tabs", TabbedContent).active == "conflicts"
 
@@ -468,7 +401,7 @@ def test_status_and_conflicts_show_instructions_drift(home):
         app = DotfTuiApp(ROOT)
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             assert app.query_one("#tabs", TabbedContent).active == "status"
             status_rows = [
@@ -479,7 +412,7 @@ def test_status_and_conflicts_show_instructions_drift(home):
                 line.startswith("instructions:agents") and "drift=missing" in line
                 for line in status_rows
             )
-            await pilot.press("4")
+            await pilot.press("3")
             await pilot.pause()
             assert app.query_one("#tabs", TabbedContent).active == "conflicts"
             conflict_rows = [
@@ -546,8 +479,8 @@ def test_filter_clear_with_escape(home):
     _run(main())
 
 
-def test_tab_ids_are_the_four_categories():
-    assert TAB_IDS == ("modules", "skills", "status", "conflicts")
+def test_tab_ids_are_the_three_categories():
+    assert TAB_IDS == ("modules", "status", "conflicts")
 
 
 def _first_cell(table, row: int = 0) -> str:

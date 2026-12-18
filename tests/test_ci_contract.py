@@ -86,12 +86,9 @@ def test_isolated_acceptance_fail_closed_contract() -> None:
     export_home = acceptance.index('export HOME="$TMP_HOME"')
     first_runtime_command = acceptance.index('"$BASH_BIN" "$ROOT/bin/dotf" -h')
     assert export_home < first_runtime_command
-    offline_locks = acceptance.index("==> offline locked default skills")
-    assert export_home < offline_locks < first_runtime_command
     for marker in (
         "unset AWS_ACCESS_KEY_ID",
         "NETWORK_ATTEMPTED",
-        "disabled_skills",
         "network/acquisition is disabled",
         "snapshot_paths \"$HOME\"",
         "metadata=mode,inode,mtime,size,sha256",

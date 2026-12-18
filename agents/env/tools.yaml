@@ -49,7 +49,7 @@ tools:
     version_cmd: ["openspec", "--version"]
     required: false
     profiles: [coding, research, full]
-    install_hint: "安装 OpenSpec CLI（dotf npm -i）；skills 由 dotf agents -c 装到 ~/.agents/skills"
+    install_hint: "安装 OpenSpec CLI（dotf npm -i）；openspec-* 阶段 skills 由 dotf agents -c 装到 ~/.agents/skills"
 
   grepom:
     command: grepom
@@ -63,4 +63,4 @@ tools:
     version_cmd: ["npx", "--version"]
     required: false
     profiles: [coding, research, full]
-    install_hint: "随 Node.js 提供；skills 安装（npx skills）依赖它"
+    install_hint: "随 Node.js 提供；执行临时 Node CLI 工具时使用"

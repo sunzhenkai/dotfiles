@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# agents 聚合配置：先保留 registry 安全部署，再执行 skills 聚合 sync。
+# agents 聚合配置：先保留 registry 安全部署，再执行 agents 聚合 sync（instructions + bridge + openspec）。
 set -euo pipefail
 
 # shellcheck source=/dev/null
 source "$DOTFILES_ROOT/scripts/lib/handler_common.sh"
 dotf_handler_init
 
-# agents 的 registry config 是锁文件快照；聚合 sync 是独立 managed runtime。
+# agents 的 registry config 是指令安装规格快照；聚合 sync 是独立 managed runtime。
 # 这里必须始终执行，不能因 registry 目标 unchanged 而短路。
 registry_log="$(mktemp)"
 set +e

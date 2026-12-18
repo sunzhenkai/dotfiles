@@ -258,18 +258,18 @@ def lock_path(home: Path | None = None, state_home: Path | None = None) -> Path:
     return manifest_path(home, state_home).with_name(AGENTS_LOCK_NAME)
 
 
-INSTRUCTIONS_OWNER_PREFIX = "agents:instructions"
+INSTRUCTIONS_OWNER_PREFIX = "agents:instructions:"
 
 
 def prune_retired_manifest_owners(
     *, home: Path | None = None, state_home: Path | None = None
 ) -> tuple[int, tuple[str, ...]]:
-    """Drop manifest rows of retired layouts whose targets are gone (e.g. kiro).
+    """Drop manifest ownership rows of retired layouts/sources (e.g. skills, kiro).
 
-    A retired layout never runs again, so its rows would otherwise keep the
-    manifest referencing missing targets (doctor warns) forever. Existing
-    targets are kept: they are still owned files, and dropping the row would
-    orphan them without deleting anything.
+    General skill distribution has moved to senv and retired layouts never run
+    again. Release their ownership entries from agents-manifest.json
+    unconditionally (even when the target files still exist on disk) and never
+    delete or modify any files on disk.
     """
     base_home = (home or Path.home()).expanduser().absolute()
     state = _state_home(base_home, state_home)
@@ -283,13 +283,13 @@ def prune_retired_manifest_owners(
             for item in snapshot.manifest.items
             if item.owner.startswith("agents:")
             and not any(item.owner.startswith(prefix) for prefix in valid)
-            and not Path(item.target).exists()
         )
         if not retired:
             return 0, ()
         retired_targets = {item.target for item in retired}
+        retired_set = set(retired)
         remaining = tuple(
-            item for item in snapshot.manifest.items if item.target not in retired_targets
+            item for item in snapshot.manifest.items if item not in retired_set
         )
         _write_manifest(
             base_home,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from io import StringIO
 import json
 import os
 import shutil
@@ -12,11 +14,34 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "src" / "agents"))
 
-from managed_runtime import AGENTS_MANIFEST_NAME, prune_retired_manifest_owners  # noqa: E402
+from layouts import LAYOUTS, OPENSPEC_IDENTITY, identity_prefix, owner_prefix, skills_target  # noqa: E402
+from managed_runtime import (  # noqa: E402
+    AGENTS_MANIFEST_NAME,
+    AgentRuntimeConflict,
+    AgentRuntimeError,
+    adoptable_equivalent,
+    apply_skills_plan,
+    compile_skills_plan,
+    parse_on_conflict,
+    parse_on_takeover,
+    prune_retired_manifest_owners,
+    skill_id_from_target,
+)
 
-from conftest import write_skills_catalog  # noqa: E402
+
+def _render_skill_bytes(skill_dir: Path, _skill_id: str) -> bytes:
+    content = (skill_dir / "SKILL.md").read_bytes()
+    return content if content.endswith(b"\n") else content + b"\n"
+
+
+@dataclass
+class _RunResult:
+    returncode: int
+    stdout: str
+    stderr: str
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -42,7 +67,6 @@ def _repo(tmp_path: Path) -> Path:
     (skill / "scripts" / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     for name in ("patches", "evals", "experience", "evolutions", "authoring"):
         (skill / name / "private.txt").write_text(name, encoding="utf-8")
-    write_skills_catalog(repo)
     return repo
 
 
@@ -54,20 +78,70 @@ def _run(
     on_conflict: str | None = None,
     on_takeover: str | None = None,
     verbose: bool = False,
-) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["HOME"] = str(home)
-    env["XDG_STATE_HOME"] = str(home / ".state")
-    if on_conflict is not None:
-        env["DOTF_ON_CONFLICT"] = on_conflict
-    if on_takeover is not None:
-        env["DOTF_TAKEOVER"] = on_takeover
-    cmd = [sys.executable, str(ROOT / "src" / "agents" / "sync.py"), "--root", str(repo)]
-    if dry_run:
-        cmd.append("--dry-run")
-    if verbose:
-        cmd.append("--verbose")
-    return subprocess.run(cmd, text=True, capture_output=True, env=env, cwd=ROOT, check=False)
+) -> _RunResult:
+    """Exercise managed_runtime across live layouts (SHARED + CLAUDE)."""
+    out = StringIO()
+    err = StringIO()
+    state = home / ".state"
+    try:
+        conflict = parse_on_conflict(on_conflict)
+        takeover = parse_on_takeover(on_takeover)
+    except AgentRuntimeError as exc:
+        err.write(f"error: {exc}\n")
+        return _RunResult(1, out.getvalue(), err.getvalue())
+
+    rc = 0
+    for layout in LAYOUTS:
+        dest = skills_target(layout, home)
+        try:
+            plan = compile_skills_plan(
+                repo,
+                _render_skill_bytes,
+                home=home,
+                state_home=state,
+                target_root=dest,
+                owner_prefix=owner_prefix(layout, "openspec"),
+                identity_prefix=identity_prefix(layout, OPENSPEC_IDENTITY),
+                on_conflict=conflict,
+                on_takeover=takeover,
+            )
+        except (AgentRuntimeError, OSError, ValueError) as exc:
+            err.write(f"error: {layout.label}: {exc}\n")
+            rc = 1
+            continue
+
+        adoptable = {item.target for item in adoptable_equivalent(plan)}
+        blocking = [item for item in plan.conflicts if item.target not in adoptable]
+        if verbose:
+            for op in plan.operations:
+                if op.remediated:
+                    out.write(f"  + {op.target} (overwrite, backup)\n")
+        for op in blocking:
+            out.write(f"  ✗ {op.target}: {op.conflict or 'conflict'}\n")
+        if dry_run:
+            if blocking:
+                rc = 1
+            continue
+        if plan.manifest_status == "malformed":
+            err.write(f"error: {layout.label}: agents manifest is malformed or incompatible\n")
+            rc = 1
+            continue
+        try:
+            result = apply_skills_plan(plan, _render_skill_bytes)
+        except (AgentRuntimeConflict, AgentRuntimeError, OSError) as exc:
+            err.write(f"error: {layout.label}: {exc}\n")
+            rc = 1
+            continue
+        skipped = result.skipped_skills
+        out.write(
+            f"  done {layout.label}: changed={result.changed} pruned={result.pruned} "
+            f"unchanged={result.unchanged}"
+            + (f" skipped={','.join(skipped)}" if skipped else "")
+            + "\n"
+        )
+        if skipped:
+            rc = 1
+    return _RunResult(rc, out.getvalue(), err.getvalue())
 
 
 def _manifest(home: Path) -> Path:
@@ -96,8 +170,8 @@ def test_manifest_permissions_records_and_idempotence(tmp_path: Path) -> None:
     assert manifest.parent.stat().st_mode & 0o777 == 0o700
     assert data["schema_version"] == 1
     assert {item["owner"] for item in data["items"]} == {
-        "agents:skill:demo",
-        "agents:claude-skill:demo",
+        "agents:openspec:demo",
+        "agents:claude-openspec:demo",
     }
     assert all(item["expected_hash"] == item["installed_hash"] for item in data["items"])
     target = home / ".agents" / "skills" / "demo" / "SKILL.md"
@@ -110,7 +184,7 @@ def test_manifest_permissions_records_and_idempotence(tmp_path: Path) -> None:
     assert target.stat().st_mtime_ns == target_before
 
 
-def test_retired_layout_rows_are_pruned_only_when_targets_are_gone(tmp_path: Path) -> None:
+def test_retired_layout_rows_are_pruned_unconditionally_without_deleting_files(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     home = tmp_path / "home"
     home.mkdir()
@@ -133,11 +207,12 @@ def test_retired_layout_rows_are_pruned_only_when_targets_are_gone(tmp_path: Pat
 
     state = home / ".state"
     count, targets = prune_retired_manifest_owners(home=home, state_home=state)
-    assert count == 1
-    assert targets == (str(missing_target),)
+    assert count == 2
+    assert set(targets) == {str(missing_target), str(kept_target)}
     remaining = {item["target"] for item in json.loads(manifest.read_text(encoding="utf-8"))["items"]}
-    assert remaining == {item["target"] for item in data["items"]} - {str(missing_target)}
-    assert str(kept_target) in remaining
+    assert remaining == {item["target"] for item in data["items"]} - {str(missing_target), str(kept_target)}
+    # Existing disk file is preserved untouched!
+    assert kept_target.is_file() and kept_target.read_text(encoding="utf-8") == "#!/bin/sh\n"
     assert manifest.stat().st_mode & 0o777 == 0o600
     assert prune_retired_manifest_owners(home=home, state_home=state) == (0, ())
 
@@ -226,7 +301,7 @@ def test_identity_mismatch_with_drift_backs_up_and_continues(tmp_path: Path) -> 
     assert saved[0].read_text(encoding="utf-8") == "local edit\n"
     current = json.loads(manifest.read_text(encoding="utf-8"))
     updated = next(entry for entry in current["items"] if entry["target"] == str(target))
-    assert updated["source_identity"] == "agents/skills/demo/SKILL.md"
+    assert updated["source_identity"] == "openspec-cli/demo/SKILL.md"
 
 
 def test_identity_mismatch_with_drift_blocks_under_block_policy(tmp_path: Path) -> None:
@@ -248,7 +323,7 @@ def test_identity_mismatch_with_drift_blocks_under_block_policy(tmp_path: Path) 
     assert "owned target was modified locally" in result.stdout
 
     # Different owner within the same prefix still triggers IDENTITY_MISMATCH under block policy.
-    item["owner"] = "agents:skill:other-owner"
+    item["owner"] = "agents:openspec:other-owner"
     manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     manifest.chmod(0o600)
     owner_result = _run(repo, home, on_conflict="block")
@@ -332,7 +407,6 @@ def test_claude_reserved_skill_id_fails_closed(tmp_path: Path) -> None:
     (reserved / "SKILL.md").write_text(
         "---\nname: synced\ndescription: reserved\n---\nbody\n", encoding="utf-8"
     )
-    write_skills_catalog(repo)
     home = tmp_path / "home"
     home.mkdir()
 
@@ -360,8 +434,8 @@ def test_identical_unowned_targets_are_adopted(tmp_path: Path) -> None:
     assert target.read_bytes() == installed
     data = json.loads(_manifest(home).read_text(encoding="utf-8"))
     assert {item["owner"] for item in data["items"]} == {
-        "agents:skill:demo",
-        "agents:claude-skill:demo",
+        "agents:openspec:demo",
+        "agents:claude-openspec:demo",
     }
 
 
@@ -426,7 +500,7 @@ def test_divergent_unowned_targets_taken_over_by_default(tmp_path: Path) -> None
     assert len(saved) == 1, saved
     assert saved[0].read_text(encoding="utf-8") == "someone else's version\n"
     data = json.loads(_manifest(home).read_text(encoding="utf-8"))
-    assert any(item["owner"] == "agents:skill:demo" for item in data["items"])
+    assert any(item["owner"] == "agents:openspec:demo" for item in data["items"])
 
 
 def test_takeover_skip_still_blocks_divergent_unowned(tmp_path: Path) -> None:
@@ -462,7 +536,7 @@ def test_takeover_backup_adopts_divergent_unowned(tmp_path: Path) -> None:
     assert target.read_bytes() == managed
     assert _backups(home, ".agents", "skills", "demo", "SKILL.md")
     data = json.loads(_manifest(home).read_text(encoding="utf-8"))
-    assert any(item["owner"] == "agents:skill:demo" for item in data["items"])
+    assert any(item["owner"] == "agents:openspec:demo" for item in data["items"])
 
 
 def test_skill_conflict_does_not_block_sibling_skill(tmp_path: Path) -> None:
@@ -472,7 +546,6 @@ def test_skill_conflict_does_not_block_sibling_skill(tmp_path: Path) -> None:
     (other / "SKILL.md").write_text(
         "---\nname: other\ndescription: other skill\n---\nother body\n", encoding="utf-8"
     )
-    write_skills_catalog(repo)
     home = tmp_path / "home"
     home.mkdir()
     assert _run(repo, home).returncode == 0
@@ -653,7 +726,7 @@ def test_missing_owned_target_with_stale_identity_is_recreated(tmp_path: Path) -
     assert target.read_bytes() == expected
     updated = json.loads(manifest.read_text(encoding="utf-8"))
     current = next(entry for entry in updated["items"] if entry["target"] == str(target))
-    assert current["source_identity"] == "agents/skills/demo/SKILL.md"
+    assert current["source_identity"] == "openspec-cli/demo/SKILL.md"
 
 
 def test_locally_modified_to_new_expected_bytes_continues_by_default(tmp_path: Path) -> None:
@@ -665,10 +738,8 @@ def test_locally_modified_to_new_expected_bytes_continues_by_default(tmp_path: P
     (skill / "SKILL.md").write_text(
         "---\nname: demo\ndescription: demo skill\n---\nnew body\n", encoding="utf-8"
     )
-    from sync import render_skill_bytes
-
     target = home / ".agents" / "skills" / "demo" / "SKILL.md"
-    expected = render_skill_bytes(skill, "demo")
+    expected = _render_skill_bytes(skill, "demo")
     target.write_bytes(expected)
     result = _run(repo, home)
     assert result.returncode == 0, result.stderr + result.stdout
@@ -687,10 +758,8 @@ def test_locally_modified_to_new_expected_bytes_blocks_under_block_policy(tmp_pa
     (skill / "SKILL.md").write_text(
         "---\nname: demo\ndescription: demo skill\n---\nnew body\n", encoding="utf-8"
     )
-    from sync import render_skill_bytes
-
     target = home / ".agents" / "skills" / "demo" / "SKILL.md"
-    expected = render_skill_bytes(skill, "demo")
+    expected = _render_skill_bytes(skill, "demo")
     target.write_bytes(expected)
     result = _run(repo, home, on_conflict="block")
     assert result.returncode != 0
@@ -719,7 +788,20 @@ def test_concurrent_syncs_serialize_without_manifest_loss(tmp_path: Path) -> Non
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["XDG_STATE_HOME"] = str(home / ".state")
-    cmd = [sys.executable, str(ROOT / "src" / "agents" / "sync.py"), "--root", str(repo)]
+    env["PYTHONPATH"] = f"{ROOT / 'src'}:{ROOT / 'src' / 'agents'}"
+    snippet = (
+        "from pathlib import Path\n"
+        "from layouts import LAYOUTS, OPENSPEC_IDENTITY, identity_prefix, owner_prefix, skills_target\n"
+        "from managed_runtime import apply_skills_plan, compile_skills_plan\n"
+        f"repo = Path({str(repo)!r})\n"
+        f"home = Path({str(home)!r})\n"
+        f"state = Path({str(home / '.state')!r})\n"
+        "render = lambda d, _sid: (d / 'SKILL.md').read_bytes()\n"
+        "for layout in LAYOUTS:\n"
+        "    plan = compile_skills_plan(repo, render, home=home, state_home=state, target_root=skills_target(layout, home), owner_prefix=owner_prefix(layout, 'openspec'), identity_prefix=identity_prefix(layout, OPENSPEC_IDENTITY), on_conflict='backup', on_takeover='backup')\n"
+        "    apply_skills_plan(plan, render)\n"
+    )
+    cmd = [sys.executable, "-c", snippet]
     one = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=ROOT)
     two = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=ROOT)
     out1, err1 = one.communicate(timeout=30)

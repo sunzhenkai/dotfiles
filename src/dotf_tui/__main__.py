@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return _die(
             "dotf tui 需要 TTY。请改用 CLI，例如: "
-            "dotf nvim --deconfig 或 dotf agents skill apply <id>",
+            "dotf nvim --deconfig 或 dotf agents -c",
             2,
         )
     try:

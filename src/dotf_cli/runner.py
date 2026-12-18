@@ -1,6 +1,6 @@
 """进程内编排入口：直接调用 dotf_core.registry / planner / executor。
 
-保留 modules_py / skills_map_py 辅助接口以兼容现有子命令；主执行链路
+保留 modules_py 辅助接口以兼容现有子命令；主执行链路
 plan_and_run、detect_os、default_usage_profile 均在单进程内完成。
 """
 
@@ -65,12 +65,6 @@ def modules_py(*args: str, capture: bool = False) -> subprocess.CompletedProcess
     return _python(
         "-m", "dotf_core.registry", *args,
         capture_output=capture, text=True, env=python_env(),
-    )
-
-
-def skills_map_py(*args: str, capture: bool = False) -> subprocess.CompletedProcess:
-    return _python(
-        SRC_DIR / "agents" / "skills_map.py", *args, capture_output=capture, text=True
     )
 
 

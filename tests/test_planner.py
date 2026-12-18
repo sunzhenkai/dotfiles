@@ -327,7 +327,7 @@ def test_deconfig_skips_dependent_check() -> None:
     assert [(item.module, item.action) for item in plan.actions] == [("base", "deconfig")]
 
 
-def test_retry_rebuilds_uninstall_and_skill_remove() -> None:
+def test_retry_rebuilds_uninstall() -> None:
     from dataclasses import asdict
 
     from dotf_core import plan_protocol
@@ -336,8 +336,8 @@ def test_retry_rebuilds_uninstall_and_skill_remove() -> None:
     os_id = planner.modules.detect_os()
     original = planner.build_plan(
         os_id=os_id,
-        modules_explicit=["base", "skill:grill-with-docs"],
-        actions=["uninstall", "skill.remove"],
+        modules_explicit=["base"],
+        actions=["uninstall"],
         registry=reg,
         profiles_data=_profiles(),
     )
@@ -347,7 +347,7 @@ def test_retry_rebuilds_uninstall_and_skill_remove() -> None:
         detected_os=os_id,
         planned_os=os_id,
         profile=None,
-        requested_actions=["uninstall", "skill.remove"],
+        requested_actions=["uninstall"],
         registry=reg,
         ordered_modules=original.ordered_modules,
         actions=[asdict(item) for item in original.actions],
@@ -373,20 +373,17 @@ def test_retry_rebuilds_uninstall_and_skill_remove() -> None:
     }
 
 
-def test_artifact_actions_append_after_modules() -> None:
+def test_skill_actions_are_rejected() -> None:
     reg = _reg({"name": "nvim", "config": {"source": "a", "target": "~/.a"}})
     plan = planner.build_plan(
         os_id="linux",
-        modules_explicit=["nvim", "skill:grill-with-docs"],
-        actions=["deconfig", "skill.remove"],
+        modules_explicit=["nvim"],
+        actions=["skill.remove"],
         registry=reg,
         profiles_data=_profiles(),
     )
-    assert plan.ok, plan.errors
-    assert [(item.module, item.action) for item in plan.actions] == [
-        ("nvim", "deconfig"),
-        ("skill:grill-with-docs", "skill.remove"),
-    ]
+    assert not plan.ok
+    assert any("未知动作" in err for err in plan.errors)
 
 
 def test_disabled_still_runs_when_explicit() -> None:

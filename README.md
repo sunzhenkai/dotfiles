@@ -32,8 +32,6 @@ dotf -a --dry-run
 dotf sdk -i --dry-run    # 预览计划
 dotf nvim zsh -c --yes   # 非交互配置
 dotf agents -ic
-dotf skills -c --yes
-dotf skills -i frontend-design
 ```
 
 ## Profiles
@@ -90,8 +88,8 @@ Actions / controls:
   --deep            Enable doctor L1
   -h                Show help
 
-There is no module-level update verb; re-run install/config/apply to re-apply (`dotf update` only pulls the repo and prints next-step hints).
-Skill apply and remove only change this machine's XDG overlay, never the repo catalog or lock.
+There is no module-level update verb; re-run install/config to re-apply (`dotf update` only pulls the repo and prints next-step hints).
+General Agent Skill distribution has moved to `senv skill`; this repo only keeps `agents/skills/dotfiles/` as the `dotfiles` skill source.
 
 Confirm model:
   Plan confirm before execute (default N); no per-module install/config prompts after.
@@ -109,7 +107,7 @@ Examples:
   dotf nvim -c --yes
   dotf grepom --uninstall --dry-run
   dotf nvim --deconfig --yes
-  dotf agents skill remove grill-with-docs --yes
+  dotf agents -c --yes
   dotf tui
   dotf -d -a --dry-run
 ```
@@ -126,26 +124,20 @@ Examples:
 
 ## Agents（统一入口）
 
-skills、profiles 与 doctor 已收敛为单一对外模块 `agents`：
+Agent CLI 安装、全局指令同步、Antigravity 桥接、OpenSpec CLI skills 生成与深度诊断已收敛为单一对外模块 `agents`（通用 Agent Skill 分发已统一迁往 `senv skill`）：
 
 ```shell
 dotf agents -i                 # 展开为各 agent CLI 的独立 install
 dotf grok -i                   # 仅安装 Grok Build CLI（别名 cursor）
-dotf agents -c                 # 聚合同步 skills（~/.agents/skills + Claude Code）+ 全局 AGENTS.md + Antigravity 桥接
-dotf skills -c                 # 只安装编目全部 skill（不含 AGENTS.md）
-dotf agents skill apply grill-with-docs
-dotf agents skill remove grill-with-docs
-dotf agents skill apply grill-with-docs --on-conflict=backup   # 先备份本机漂移再覆写
-dotf skills -i frontend-design             # npx skills 按需安装（交互式；-g -y 跳过询问）
-dotf skills -r design-taste-frontend       # npx skills 移除已安装 skill
+dotf agents -c                 # 同步全局 AGENTS.md + Antigravity 桥接 + OpenSpec CLI skills（~/.agents/skills + ~/.claude/skills）
 dotf agents -d --deep --json   # L0 + L1 深度诊断（脱敏 JSON）
 scripts/modules/agents/sync.sh all --dry-run
 ```
 
-- 源码：`agents/{skills,skills.yaml,skills.lock.yaml,vendors,env}`（first-party skill 源（当前：`dotfiles`）+ skill 编目与第三方 lock + 工具专属 vendors + env/安全真相源）；自有共享 skill 已迁至 [`sunzhenkai/solo-skills`](https://github.com/sunzhenkai/solo-skills)，本仓以第三方 group `solo-skills` 编目消费
-- 脚本：Python 包 `src/agents/`（`doctor.py` / `sync.py` 等）+ shell 编排入口 `scripts/modules/agents/sync.sh`
+- 源码：`agents/{skills,instructions,vendors,env}`（`agents/skills/dotfiles/` 仅作为 `dotfiles` skill 源码由 `senv skill` 上游消费；`agents/instructions/` 全局指令源；`agents/vendors/` 工具专属配置模板；`agents/env/` 环境与安全策略真相源）
+- 脚本：Python 包 `src/agents/`（`sync_all.py` / `instructions.py` / `antigravity_bridge.py` / `openspec_skills.py` / `doctor.py` 等）+ shell 编排入口 `scripts/modules/agents/sync.sh`
 - 工具专属路径：`agents/vendors/{antigravity,grok,kiro,opencode,codex,kimi-code,pi,omp,zcode}/`
-- 对外安装：共享 skill 用 `npx skills add sunzhenkai/solo-skills`；本仓 `npx skills add sunzhenkai/dotfiles` 只暴露 `.agents/skills/` 项目级 skill（当前 `update-external-skills`）。`dotf` 的使用说明 `dotfiles` 在 `agents/skills/dotfiles/`，随 `dotf agents -c` 全局安装
+- Skill 分发：通用第一方 / 第三方 skill（含本仓 `agents/skills/dotfiles/` 与 `sunzhenkai/solo-skills`）已统一迁往 `senv skill`（`public` 分组），不再由 `dotf` 编目或分发；`dotf agents -c` 仅保留全局 `AGENTS.md`、Antigravity `~/.gemini/config/skills.json` 桥接与本地 `openspec init` 生成的 `openspec-*` skills
 
 详见 `agents/README.md`、`agents/env/README.md`。
 

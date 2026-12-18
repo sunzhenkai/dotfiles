@@ -33,7 +33,6 @@ from managed_status import inspect_agents_manifest  # noqa: E402
 CATALOG = OverlayCatalog(
     profiles=frozenset({"coding", "research", "full"}),
     tools=frozenset({"cursor", "opencode"}),
-    skills=frozenset({"grill-with-docs"}),
 )
 
 
@@ -81,8 +80,7 @@ def test_overlay_files_merge_in_utf8_name_order(tmp_home: Path) -> None:
     [
         (_doc(unknown=True), "unknown keys"),
         (_doc(agents={"profile": 3}), "non-empty string"),
-        (_doc(agents={"enabled_skills": ["missing-skill"]}), "unknown or unlocked skills"),
-        (_doc(agents={"disabled_skills": ["openspec-propose"]}), "rejects OpenSpec skills"),
+        (_doc(agents={"unknown_key": True}), "unknown keys"),
         ({"schema_version": 99, "kind": OVERLAY_KIND}, "schema_version"),
     ],
 )
@@ -162,9 +160,9 @@ def test_registry_has_no_dotfiles_agents_source_link_target() -> None:
 
 
 def test_agents_status_uses_managed_manifest_hash(tmp_home: Path) -> None:
-    target = tmp_home / ".config" / "dotf" / "managed" / "agents-skills.yaml"
+    target = tmp_home / ".config" / "dotf" / "managed" / "agents-instructions.yaml"
     target.parent.mkdir(parents=True)
-    target.write_text("skills: []\n", encoding="utf-8")
+    target.write_text("version: 1\n", encoding="utf-8")
     target.chmod(0o600)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     state = tmp_home / ".local" / "state"
@@ -180,7 +178,7 @@ def test_agents_status_uses_managed_manifest_hash(tmp_home: Path) -> None:
                     {
                         "owner": "config:agents",
                         "target": str(target),
-                        "source_identity": "agents/skills.yaml",
+                        "source_identity": "agents/instructions/install.yaml",
                         "expected_hash": digest,
                         "installed_hash": digest,
                         "strategy": "render",
@@ -197,7 +195,7 @@ def test_agents_status_uses_managed_manifest_hash(tmp_home: Path) -> None:
     assert status.status == "unchanged"
     assert status.managed_count == 1
 
-    target.write_text("skills: [changed]\n", encoding="utf-8")
+    target.write_text("version: 2\n", encoding="utf-8")
     changed = inspect_agents_manifest(home=tmp_home, state_home=state)
     assert changed.status == "changed"
 
@@ -224,7 +222,7 @@ def test_codex_config_reads_external_overlay_only(tmp_home: Path) -> None:
     assert not (ROOT / "agents" / "vendors" / "codex" / "config.local.toml").exists()
 
 
-def test_lint_overlays_detects_and_fixes_null_retired_and_duplicate_codex_table(tmp_home: Path) -> None:
+def test_lint_overlays_detects_and_fixes_deprecated_skills_and_duplicate_codex_table(tmp_home: Path) -> None:
     from dotf_core.overlays import catalog_from_repo, lint_overlays
 
     overlay_path = overlay_directory(tmp_home) / "00-local.yaml"
@@ -233,6 +231,7 @@ def test_lint_overlays_detects_and_fixes_null_retired_and_duplicate_codex_table(
         "schema_version: 1\n"
         "kind: dotf-overlay\n"
         "agents:\n"
+        "  profile: research\n"
         "  enabled_skills:\n"
         "  disabled_skills:\n"
         "  - commit-push\n"
@@ -258,8 +257,9 @@ def test_lint_overlays_detects_and_fixes_null_retired_and_duplicate_codex_table(
     issues3, _ = lint_overlays(ROOT, home=tmp_home, fix=False)
     assert issues3 == []
     loaded = load_overlays(repo_root=ROOT, catalog=catalog_from_repo(ROOT), home=tmp_home)
-    assert loaded.agents["enabled_skills"] == []
-    assert loaded.agents["disabled_skills"] == ["commit-push"]
+    assert loaded.agents == {"profile": "research"}
+    assert "enabled_skills" not in loaded.agents
+    assert "disabled_skills" not in loaded.agents
     assert "shell_environment_policy" not in (loaded.codex_local_toml or "")
     assert '/tmp/demo' in (loaded.codex_local_toml or "")
 

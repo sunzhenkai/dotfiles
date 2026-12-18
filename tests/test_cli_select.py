@@ -90,18 +90,3 @@ def test_select_numeric_then_quit() -> None:
 def test_select_all_option_lists_modules() -> None:
     out = _run_in_pty(["-i"], "a\nn\n")
     assert "可选模块" in out
-
-
-@pytest.mark.slow
-def test_skills_add_interactively_selects_project_scope() -> None:
-    out = _run_in_pty(
-        ["skills", "add", "senv-cli", "--dry-run"],
-        "2\n",
-    )
-    assert "请选择 skill 安装范围" in out
-    assert "项目级" in out
-    assert (
-        "==> npx skills add https://github.com/solo-kingdom/senv"
-        " -s senv-cli" in out
-    )
-    assert " -g" not in out

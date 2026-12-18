@@ -29,7 +29,7 @@ def _messages(report: doctor.DoctorReport) -> str:
     return "\n".join(f"{item.id} {item.status} {item.message} {item.hint}" for item in report.items)
 
 
-def test_skills_plan_reports_all_states_managed_counts_and_safe_conflict_hint(
+def test_instructions_plan_reports_all_states_managed_counts_and_safe_conflict_hint(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     prior = object()
@@ -44,21 +44,15 @@ def test_skills_plan_reports_all_states_managed_counts_and_safe_conflict_hint(
         SimpleNamespace(prior=prior, state="conflict", action="block", actual_state="unsafe", conflict="target path contains a symlink or unsafe type", target="/home/link"),
     )
     plan = SimpleNamespace(manifest_status="ok", state_home=str(tmp_path), operations=operations)
-    (tmp_path / "agents").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "agents" / "skills.yaml").write_text(
-        "version: 3\nlock: skills.lock.yaml\n"
-        "groups:\n  dotfiles:\n    type: first-party\n    skills: []\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(doctor, "compile_skills_plan", lambda *args, **kwargs: plan)
+    monkeypatch.setattr(doctor, "compile_instructions_plan", lambda *args, **kwargs: plan)
     report = _report()
 
-    doctor.check_skills_plan(tmp_path, report, home=tmp_path)
+    doctor.check_instructions_plan(tmp_path, report, home=tmp_path)
 
     text = _messages(report)
     for state in ("missing", "changed", "stale", "unowned", "conflict", "permission", "link-boundary"):
         assert state in text
-    summary = next(item for item in report.items if item.id == "sync-plan")
+    summary = next(item for item in report.items if item.group == "instructions" and item.id == "sync-plan")
     assert "managed=6" in summary.message
     local = next(item for item in report.items if "/home/local" in item.message)
     assert local.status == doctor.STATUS_FAIL
@@ -309,11 +303,11 @@ def test_planner_failure_does_not_stop_unrelated_checks(
     def fail_env(*args: object, **kwargs: object) -> None:
         raise RuntimeError("planner unavailable")
 
-    def skills_ok(_root: Path, report: doctor.DoctorReport, **kwargs: object) -> None:
-        report.add("skills", "continued", doctor.STATUS_PASS, "unrelated check continued")
+    def instructions_ok(_root: Path, report: doctor.DoctorReport, **kwargs: object) -> None:
+        report.add("instructions", "continued", doctor.STATUS_PASS, "unrelated check continued")
 
     monkeypatch.setattr(doctor, "check_env", fail_env)
-    monkeypatch.setattr(doctor, "check_skills_plan", skills_ok)
+    monkeypatch.setattr(doctor, "check_instructions_plan", instructions_ok)
     args = argparse.Namespace(
         profile="research", tool=None, deep=False, json=True,
         verbose=False, fail_on="fail", root=ROOT,
@@ -322,7 +316,10 @@ def test_planner_failure_does_not_stop_unrelated_checks(
     report = doctor.build_report(args)
 
     assert any(item.group == "env" and item.status == doctor.STATUS_FAIL for item in report.items)
-    assert any(item.group == "skills" and item.id == "continued" and item.status == doctor.STATUS_PASS for item in report.items)
+    assert any(
+        item.group == "instructions" and item.id == "continued" and item.status == doctor.STATUS_PASS
+        for item in report.items
+    )
 
 
 def test_check_tools_detects_stale_and_valid_mise_shim(

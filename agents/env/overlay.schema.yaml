@@ -16,12 +16,14 @@ properties:
       profile:
         enum: [coding, research, full]
       enabled_skills:
-        type: array
-        uniqueItems: true
+        deprecated: true
+        description: Deprecated (skills are now distributed by senv); ignored on load and stripped by dotf overlay lint --fix.
+        type: [array, "null"]
         items: {type: string}
       disabled_skills:
-        type: array
-        uniqueItems: true
+        deprecated: true
+        description: Deprecated (skills are now distributed by senv); ignored on load and stripped by dotf overlay lint --fix.
+        type: [array, "null"]
         items: {type: string}
   codex:
     additionalProperties: false

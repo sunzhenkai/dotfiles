@@ -218,14 +218,14 @@ modules:
 
   - name: agents
     kind: binary
-    desc: agents CLI 工具包 + skills/全局指令同步
+    desc: agents CLI 工具包 + 全局指令/桥接/OpenSpec 同步
     group: agents
     # install 由 planner 展开为各单工具动作（见 planner.AGENTS_INSTALL_BUNDLE）
     install: true
     doctor: true
     config:
-      source: agents/skills.yaml
-      target: ~/.config/dotf/managed/agents-skills.yaml
+      source: agents/instructions/install.yaml
+      target: ~/.config/dotf/managed/agents-instructions.yaml
       strategy: render
       writable: true
       sensitive: true

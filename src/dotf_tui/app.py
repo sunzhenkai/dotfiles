@@ -12,7 +12,7 @@ from typing import Any
 from rich.text import Text
 
 from . import state
-from .state import ModuleRow, SkillRow
+from .state import ModuleRow
 
 try:
     from textual import events
@@ -25,17 +25,16 @@ except ImportError as exc:  # pragma: no cover - handled by __main__
     raise RuntimeError(
         "缺少 Textual。请用用户级安装后重试："
         "pip install --user textual   或   mise exec -- pip install textual\n"
-        "也可以改用 CLI：dotf nvim --deconfig / dotf agents skill apply <id>"
+        "也可以改用 CLI：dotf nvim --deconfig / dotf agents -c"
     ) from exc
 
 LOG = logging.getLogger(__name__)
 
-TAB_IDS = ("modules", "skills", "status", "conflicts")
+TAB_IDS = ("modules", "status", "conflicts")
 TAB_TITLES = {
     "modules": "1 Modules",
-    "skills": "2 Skills",
-    "status": "3 Status",
-    "conflicts": "4 Conflicts",
+    "status": "2 Status",
+    "conflicts": "3 Conflicts",
 }
 
 _MODULE_ACTIONS: tuple[tuple[str, str, str, str], ...] = (
@@ -44,10 +43,6 @@ _MODULE_ACTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("deconfig", "d", "deconfig", "撤回受管配置"),
     ("uninstall", "u", "uninstall", "卸载软件"),
     ("doctor", "D", "doctor", "诊断"),
-)
-_AGENT_ACTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ("apply", "a", "apply", "写入 Desired Set"),
-    ("remove", "x", "remove", "移出 Desired Set"),
 )
 
 
@@ -82,7 +77,7 @@ def half_page_row(cursor: int, row_count: int, view_height: int, *, down: bool) 
 
 
 def format_action_status(
-    item: ModuleRow | SkillRow | None,
+    item: ModuleRow | None,
     *,
     selected_count: int = 0,
     readonly: bool = False,
@@ -103,9 +98,6 @@ def format_action_status(
         for cap, key, _name, _desc in _MODULE_ACTIONS:
             if cap in item.capabilities:
                 keys.append(key)
-    elif isinstance(item, SkillRow):
-        for _cap, key, _name, _desc in _AGENT_ACTIONS:
-            keys.append(key)
     if keys:
         return f"{prefix} │ {' '.join(keys)}"
     return prefix
@@ -122,13 +114,8 @@ def help_lines() -> list[str]:
     lines += [
         f"        {key} {name:<9s} {desc}" for _cap, key, name, desc in _MODULE_ACTIONS
     ]
-    lines.append("技能动作")
-    lines += [
-        f"        {key} {name:<9s} {desc}" for _cap, key, name, desc in _AGENT_ACTIONS
-    ]
     lines += [
         "图例    actions 列: I C D U X = 模块动作首字母",
-        "        A = 已在 Desired Set；a/X = 可 apply / 可 remove",
     ]
     return lines
 
@@ -137,7 +124,7 @@ def _missing_textual_message() -> str:
     return (
         "缺少 Textual，无法打开 TUI。请用用户级安装后重试："
         "pip install --user textual   或   mise exec -- pip install textual\n"
-        "也可以改用 CLI：dotf nvim --deconfig / dotf agents skill apply <id>"
+        "也可以改用 CLI：dotf nvim --deconfig / dotf agents -c"
     )
 
 
@@ -660,60 +647,6 @@ class ModulesPane(_SubPane):
         return _dotf_cmd(self.app.dotfiles_root, module, *extra, "--yes")
 
 
-# -------------------------- Skills pane -----------------------------------
-
-
-class SkillsPane(_SubPane):
-    TABLE_TOOLTIP = "actions 列: A = 已在 Desired Set；a/X = 可 apply / 可 remove"
-
-    BINDINGS = [
-        Binding("a", "act('apply')", "apply", show=False),
-        Binding("x", "act('remove')", "remove", show=False),
-    ]
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._rows: list[SkillRow] = []
-
-    def _populate(self) -> None:
-        self._rows = state.load_skills(self.app.dotfiles_root)
-        needle = self.query_one("#filter", Input).value.strip().lower()
-        rows: list[tuple[Any, list[str]]] = []
-        visible: list[SkillRow] = []
-        keys: list[Any] = []
-        for row in self._rows:
-            if needle and needle not in row.skill_id.lower():
-                continue
-            key = ("skill", row.skill_id)
-            cells = [row.skill_id, row.actions_text, row.status_text, "", ""]
-            rows.append((key, cells))
-            keys.append(key)
-            visible.append(row)
-        self._key_to_row = dict(zip(keys, visible))
-        self._populate_filtered(["skill", "actions", "status", "", ""], rows)
-
-    def action_act(self, verb: str) -> None:
-        row = self.current_item()
-        if row is None:
-            return
-        argv = _dotf_cmd(
-            self.app.dotfiles_root,
-            "agents",
-            "skill",
-            verb,
-            row.skill_id,
-        )
-        # TUI 内已完成确认（remove 走 ConfirmModal；apply 直接执行）。
-        # 子进程必须以非交互模式运行，否则 run_plan.sh 会读 /dev/tty
-        # 等待确认，在 Textual 接管终端时永远读不到输入而卡死。
-        argv.append("--yes")
-        action = SelectedAction(label=f"{verb} {row.skill_id}", argv=tuple(argv))
-        if verb == "remove":
-            self._confirm_then_run(action, f"确认 remove skill {row.skill_id}？输入 y 确认。")
-            return
-        self._run_with_progress([action])
-
-
 # -------------------------- Status / Conflicts ----------------------------
 
 
@@ -802,14 +735,12 @@ def _argv_change_label(argv: list[str]) -> str:
 
 _PANE_TYPES: dict[str, type[_SubPane]] = {
     "modules": ModulesPane,
-    "skills": SkillsPane,
     "status": StatusPane,
     "conflicts": ConflictsPane,
 }
 
 # Back-compat aliases for tests / smoke that imported *Screen names.
 ModulesScreen = ModulesPane
-SkillsScreen = SkillsPane
 StatusScreen = StatusPane
 ConflictsScreen = ConflictsPane
 
@@ -851,8 +782,6 @@ class DotfTuiApp(App[list[str] | None]):
         with TabbedContent(initial="modules", id="tabs"):
             with TabPane(TAB_TITLES["modules"], id="modules"):
                 yield ModulesPane()
-            with TabPane(TAB_TITLES["skills"], id="skills"):
-                yield SkillsPane()
             with TabPane(TAB_TITLES["status"], id="status"):
                 yield StatusPane()
             with TabPane(TAB_TITLES["conflicts"], id="conflicts"):

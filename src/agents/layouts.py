@@ -1,9 +1,7 @@
-"""Skill runtime layouts: where a Skill is installed, and who owns it there.
+"""Skill runtime layouts: where OpenSpec skills are installed, and who owns them.
 
-`sync` (first-party), `defaults` (locked third-party), and `openspec_skills`
-all install the same Skill into the same set of layouts, so the layout list and
-the owner/identity prefixes derived from it live here rather than being repeated
-per installer.
+Only OpenSpec CLI skills (`openspec-*`) are still synced by dotfiles; general
+first-party and third-party skills are distributed by `senv skill`.
 
 Owner prefixes must stay distinct per layout. The runtime manifest is shared by
 every layout, and `apply_owned_plan` retains an existing entry only when its
@@ -18,11 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-Source = Literal["first-party", "third-party", "openspec"]
+Source = Literal["openspec"]
 RenderKind = Literal["shared", "kiro"]
 
 # Owner prefix stem per source; shared keeps the historical bare names.
-_SOURCE_STEM = {"first-party": "skill", "third-party": "third-party", "openspec": "openspec"}
+_SOURCE_STEM = {"openspec": "openspec"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,9 +55,7 @@ LAYOUTS: tuple[SkillLayout, ...] = (SHARED, CLAUDE)
 SHARED_LAYOUT = SHARED
 LAYOUTS_BY_KEY = {layout.key: layout for layout in LAYOUTS}
 
-# Identity bases per source; `identity_prefix` appends the layout's suffix.
-FIRST_PARTY_IDENTITY = "agents/skills"
-THIRD_PARTY_IDENTITY = "agents/skills.lock.yaml"
+# Identity base for OpenSpec CLI skills; `identity_prefix` appends the layout's suffix.
 OPENSPEC_IDENTITY = "openspec-cli"
 
 
@@ -67,7 +63,7 @@ def owner_prefix(layout: SkillLayout, source: Source) -> str:
     return f"agents:{layout.owner_infix}{_SOURCE_STEM[source]}:"
 
 
-SOURCES: tuple[Source, ...] = ("first-party", "third-party", "openspec")
+SOURCES: tuple[Source, ...] = ("openspec",)
 
 
 def owner_prefixes() -> tuple[str, ...]:

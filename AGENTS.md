@@ -8,9 +8,9 @@
 
 ## Skills 目录约定
 
-- `.agents/skills/`（项目级 skill）：用于迭代**本项目**，只在当前仓库内生效。当前只剩 `update-external-skills`（重锁第三方 skill 的维护流程，全局安装无意义）。
-- `agents/skills/`：first-party skill 源，编目里非 optional 即默认全局安装（`dotf agents -c`）。当前只有 `dotfiles`——`dotf` CLI 的使用说明（原 `dotf-init` / `dotf-install` / `dotf-check` / `dotf-repo` 四个项目级 skill 合并而来）；它说明的是「怎么管这台机器」，跨目录都要用，所以不放项目级。可复用共享 skill 在 `sunzhenkai/solo-skills`（独立仓），本仓以第三方 group `solo-skills` 编目消费（改共享 skill 去那个仓，重锁经 `make skills-lock-update`）。
-- `agents/skills/dotfiles/`：给 agent 使用本仓库能力的入口文档（`dotf` CLI 操作、agents 同步、仓库开发约定）。`SKILL.md` 只留路由与不变量，细节在 `references/{safety,init,install,check,repo}.md`。功能改动（新模块/命令、CLI 语义变化、sync 行为、开发流程变化）时同步更新；纯文案或示例微调不必动。改完必须 `dotf agents -c` 才在本机生效。
+- **通用 Agent Skill 分发已统一迁往 `senv skill`**（本仓已移除 `agents/skills.yaml`、`agents/skills.lock.yaml` 与 `dotf skills` / `dotf agents skill` 分发逻辑）。`dotf agents -c` 仅同步全局 `AGENTS.md`、Antigravity `~/.gemini/config/skills.json` 桥接，以及本机 `openspec init` 生成的 `openspec-*` skills。
+- `.agents/skills/`：保留 `.openspec-target` 标记供 `skill-hygiene` 校验，不再存放 `update-external-skills` 等旧维护 skill。
+- `agents/skills/dotfiles/`：保留为 `dotfiles` skill 的唯一源码目录（由 `senv skill` 作为上游拉取并全局分发）。`SKILL.md` 只留路由与不变量，细节在 `references/{safety,init,install,check,repo}.md`。功能改动（新模块/命令、CLI 语义变化、sync 行为、开发流程变化）时同步更新；纯文案或示例微调不必动。改完推送后经 `senv skill pull dotfiles && senv skill apply` 在本机生效。
 
 ## 全局 AGENTS.md 安装
 

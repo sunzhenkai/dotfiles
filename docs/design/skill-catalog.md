@@ -1,8 +1,6 @@
-# Skill 编目与安装模型设计（v3，定稿）
+# Skill 编目与安装模型设计（已退役）
 
-**状态**：已实现
-**范围**：`agents/skills.yaml` 编目 schema、`dotf agents -c` / `dotf skills -c` 全量安装、`dotf skills -i/-r` 手动安装、desired set
-**取代**：ADR-0007 的编目表述（overlay / prune 语义仍以其为准）
+**状态**：已退役（2026-12）——通用 Agent Skill 分发已统一迁往 `senv skill`（`public` 分组），本仓已移除 `agents/skills.yaml`、`agents/skills.lock.yaml`、`dotf skills` 与 `dotf agents skill` 全部编目/锁/分发机制，仅保留 `agents/skills/dotfiles/` 作为 `dotfiles` skill 源码（由 `senv skill` 上游消费）以及 `openspec-*` CLI skills 本地同步。以下正文保留作为历史设计档案。
 
 ---
 

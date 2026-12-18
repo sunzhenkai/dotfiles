@@ -18,14 +18,10 @@ HELP_TEXT = """dotf — Dotfiles 管理工具
   retry                       重试最近报告中的 failed 动作
   tui                         两区 TUI（需 TTY；无参数 dotf 仍是帮助）
   pull                        拉取 dotfiles 最新更新（保护性 pull）
-  update                      拉取最新代码，并提示后续同步命令（agents/skills 等）
+  update                      拉取最新代码，并提示后续同步命令（agents/config 等）
   outdated [target...]        只读检查本机已装包与工具版本（自动排除 SDK）
   upgrade [target...]         升级本机非 SDK 包与独立工具（--check / --dry-run / --yes）
   cd                          跳转到 dotfiles 目录（需 zsh wrapper）
-  skills -c                   安装编目全部 skill（一手 + 锁定第三方 + OpenSpec）
-  skills list                 列出编目已知 skill（按 group，标注 optional 与 alias）
-  skills add                  通过 npx skills 安装第三方 skill（交互选择范围）
-  skills -i/-r                通过 npx skills 按需安装/移除第三方 skill
 
 动作:
   -i, --install               安装
@@ -52,17 +48,12 @@ HELP_TEXT = """dotf — Dotfiles 管理工具
 
 agents 示例:
   dotf agents -i              # 安装 agent CLI 工具包
-  dotf agents -c              # 同步 skills + 全局指令
+  dotf agents -c              # 同步全局指令 + Antigravity 桥接 + OpenSpec skills
   dotf agents -d              # 深度诊断
   dotf agents -d --json       # JSON 报告
   dotf agents -cd             # 先同步再诊断
   dotf agents -ic             # 先装后配
-  dotf agents skill apply <id|alias>
-  dotf agents skill remove <id|alias>   # 写本机 overlay 并 prune
-  dotf skills -c --yes
-  dotf skills add senv-cli
-  dotf skills -i frontend-design
-  dotf agents skill apply ppt     # frontend-slides 的别名
+  # 注：通用 Agent Skill 分发已统一迁往 senv skill（见 senv skill --help）
 
 示例:
   dotf init                   # OS profile 完整初始化

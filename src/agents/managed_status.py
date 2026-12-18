@@ -11,13 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-_SCRIPTS = Path(__file__).resolve().parent.parent
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
+_AGENTS = Path(__file__).resolve().parent
+_SCRIPTS = _AGENTS.parent
+for _path in (_SCRIPTS, _AGENTS):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from dotf_core import term  # noqa: E402
 from dotf_core.paths import dotf_state_dir  # noqa: E402
 from dotf_core.schemas import SchemaError, validate_managed_manifest  # noqa: E402
+from layouts import owner_prefixes  # noqa: E402
+
+LIVE_AGENT_OWNER_PREFIXES = ("agents:instructions:",) + owner_prefixes()
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,9 +70,10 @@ def inspect_agents_manifest(
         return ManagedStatus("malformed", f"managed manifest is malformed or incompatible: {path}")
 
     allowed = set(owners)
+    live_prefixes = ("agents:instructions:",) + owner_prefixes()
     entries = [
         entry for entry in manifest.items
-        if entry.owner in allowed or entry.owner.startswith("agents:")
+        if entry.owner in allowed or entry.owner.startswith(live_prefixes)
     ]
     if not entries:
         return ManagedStatus("missing", "managed manifest has no agents ownership entries")

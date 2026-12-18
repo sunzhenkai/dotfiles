@@ -63,8 +63,8 @@ dotf <mod> -i --yes         # 非交互（chsh / docker 副作用仍确认）
 ```bash
 dotf <mod> -c --dry-run
 dotf <mod> -c --yes
-dotf agents -c                              # skills + 全局指令聚合同步
-dotf agents skill apply <id> --on-conflict=backup
+dotf agents -c                              # 全局指令 + Antigravity 桥接 + OpenSpec skills 同步
+dotf agents -c --on-conflict=backup
 
 # 跨模块对账：复用同一份 config plan，不在外部脚本重写 merge/render 判据
 dotf config --check                         # 默认只查目标已存在的模块，只读

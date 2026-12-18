@@ -9,7 +9,7 @@
 | 层 | 入口 | 范围 | 失败粒度 |
 |---|---|---|---|
 | L0 | `dotf <mod> -d`（无参 = 全量，按当前 OS 过滤） | 模块 handler：命令是否在 PATH、配置是否存在 | 单模块 |
-| L1 | `dotf agents -d --deep` | `src/agents/doctor.py` 领域审计：env / tools / skills / instructions / config boundaries / declared formats / tracked security scan | 单检查项 |
+| L1 | `dotf agents -d --deep` | `src/agents/doctor.py` 领域审计：env / tools / openspec + antigravity bridge / instructions / config boundaries / declared formats / tracked security scan（通用 skill 分发已迁往 `senv skill`，不再检查 `skills.yaml` plan） | 单检查项 |
 
 ## 执行语义
 

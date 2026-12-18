@@ -116,64 +116,6 @@ def _run_bridge(
         return StageResult("bridge", 1, str(exc))
 
 
-def _run_skills(
-    root: Path,
-    *,
-    dry_run: bool,
-    on_conflict: OnConflict,
-    on_takeover: OnTakeover,
-    verbose: bool,
-) -> StageResult:
-    from sync import summarize, sync_skills
-
-    try:
-        outcomes = sync_skills(
-            root,
-            dry_run=dry_run,
-            on_conflict=on_conflict,
-            on_takeover=on_takeover,
-            verbose=verbose,
-        )
-    except SystemExit as exc:
-        code = int(exc.code) if exc.code else 1
-        return StageResult("skills", code, f"exit {code}")
-    except Exception as exc:
-        print(f"error syncing skills: {exc}", file=sys.stderr, flush=True)
-        return StageResult("skills", 1, str(exc))
-
-    rc = max((item.rc for item in outcomes), default=0)
-    if rc != 0:
-        detail = summarize(outcomes) or "failed"
-        print(f"error: skills: {detail}", file=sys.stderr, flush=True)
-        return StageResult("skills", rc, detail)
-    return StageResult("skills", 0)
-
-
-def _run_defaults(
-    root: Path, *, dry_run: bool, on_conflict: OnConflict, on_takeover: OnTakeover
-) -> StageResult:
-    from defaults import sync_defaults
-    from sync import summarize
-    from third_party import ThirdPartyLockError
-
-    try:
-        outcomes = sync_defaults(
-            root,
-            dry_run=dry_run,
-            on_conflict=on_conflict,
-            on_takeover=on_takeover,
-        )
-    except ThirdPartyLockError as exc:
-        print(f"error: {exc}", file=sys.stderr, flush=True)
-        return StageResult("defaults", 1, str(exc))
-
-    rc = max((item.rc for item in outcomes), default=0)
-    if rc != 0:
-        detail = summarize(outcomes) or "failed"
-        return StageResult("defaults", rc, detail)
-    return StageResult("defaults", 0)
-
-
 def _run_openspec(
     root: Path, *, dry_run: bool, on_conflict: OnConflict, on_takeover: OnTakeover
 ) -> StageResult:
@@ -214,7 +156,6 @@ def _run_stub_script(script_path: Path, stage: str, root: Path, args: list[str])
 def run_sync(
     root: Path,
     *,
-    skills_only: bool = False,
     dry_run: bool = False,
     on_conflict: OnConflict | None = None,
     on_takeover: OnTakeover | None = None,
@@ -229,46 +170,22 @@ def run_sync(
     use_local_stubs = root != repo_root().resolve() and (root / "src" / "agents").is_dir()
 
     stages: list[tuple[str, str, Callable[[], StageResult]]] = []
-    if not skills_only:
-        if use_local_stubs:
-            common = ["--dry-run"] if dry_run else []
-            stages.append((
-                "instructions",
-                "--- instructions ---",
-                lambda: _run_stub_script(root / "src" / "agents" / "instructions.py", "instructions", root, common),
-            ))
-            stages.append((
-                "bridge",
-                "--- antigravity bridge ---",
-                lambda: _run_stub_script(root / "src" / "agents" / "antigravity_bridge.py", "bridge", root, common),
-            ))
-        else:
-            stages.append((
-                "instructions",
-                "--- instructions ---",
-                lambda: _run_instructions(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
-            ))
-            stages.append((
-                "bridge",
-                "--- antigravity bridge ---",
-                lambda: _run_bridge(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
-            ))
-
     if use_local_stubs:
+        common = ["--dry-run"] if dry_run else []
         s_args: list[str] = []
         if dry_run:
             s_args.append("--dry-run")
         if verbose:
             s_args.append("--verbose")
         stages.append((
-            "skills",
-            "--- skills ---",
-            lambda: _run_stub_script(root / "src" / "agents" / "sync.py", "skills", root, s_args),
+            "instructions",
+            "--- instructions ---",
+            lambda: _run_stub_script(root / "src" / "agents" / "instructions.py", "instructions", root, common),
         ))
         stages.append((
-            "defaults",
-            "--- default skills ---",
-            lambda: _run_stub_script(root / "src" / "agents" / "defaults.py", "defaults", root, s_args),
+            "bridge",
+            "--- antigravity bridge ---",
+            lambda: _run_stub_script(root / "src" / "agents" / "antigravity_bridge.py", "bridge", root, common),
         ))
         stages.append((
             "openspec",
@@ -277,14 +194,14 @@ def run_sync(
         ))
     else:
         stages.append((
-            "skills",
-            "--- skills ---",
-            lambda: _run_skills(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover, verbose=verbose),
+            "instructions",
+            "--- instructions ---",
+            lambda: _run_instructions(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
         ))
         stages.append((
-            "defaults",
-            "--- default skills ---",
-            lambda: _run_defaults(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
+            "bridge",
+            "--- antigravity bridge ---",
+            lambda: _run_bridge(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
         ))
         stages.append((
             "openspec",
@@ -292,8 +209,7 @@ def run_sync(
             lambda: _run_openspec(root, dry_run=dry_run, on_conflict=conflict, on_takeover=takeover),
         ))
 
-    if not skills_only:
-        print(f"agents sync  dry_run={int(dry_run)}", flush=True)
+    print(f"agents sync  dry_run={int(dry_run)}", flush=True)
 
     total = len(stages)
     results: list[StageResult] = []
@@ -344,13 +260,12 @@ def format_failure_summary(results: Sequence[StageResult]) -> tuple[int, str, li
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Unified agents sync: instructions + bridge + first-party + defaults + openspec"
+        description="Unified agents sync: instructions + bridge + openspec"
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--on-conflict", choices=("block", "backup"), default=None)
     parser.add_argument("--takeover", choices=("skip", "backup"), default=None, dest="on_takeover")
     parser.add_argument("--verbose", action="store_true")
-    parser.add_argument("--skills-only", action="store_true")
     parser.add_argument("--doctor", action="store_true")
     parser.add_argument("--root", type=Path, default=None)
     parser.add_argument("positional", nargs="*")
@@ -371,7 +286,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     results = run_sync(
         root,
-        skills_only=args.skills_only,
         dry_run=args.dry_run,
         on_conflict=args.on_conflict,
         on_takeover=args.on_takeover,

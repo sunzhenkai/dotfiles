@@ -51,18 +51,17 @@ dotf <剩余模块...> -d --yes                                          # 分�
 
 模块自身的深度诊断用 `dotf <mod> -d`；全量用 `dotf -d -a`。缺模块 → 给 `dotf <mod> -ic` 建议，不要默认全量装。
 
-## 维度 4：agents / skills 生态
+## 维度 4：agents 运行时生态
 
 | 检查 | 命令 |
 |---|---|
 | 工具健康 | `dotf agents -d`（`--deep` 跑 L1） |
-| skills 漂移 | `dotf agents --doctor` 的 skills 段；或 `dotf tui` 的 Status / Conflicts 面板 |
-| 编目一致性 | `dotf skills list` 与 `~/.agents/skills` 对账 |
-| 全局指令 | `~/.agents/AGENTS.md`、`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`、`~/.cursor/rules/00-dotf-global.mdc`、`~/.pi/agent/AGENTS.md`、`~/.qoder/AGENTS.md`、`~/.gemini/GEMINI.md` 的 `agents:instructions:` 漂移 |
+| OpenSpec skills | `dotf agents -d` 的 `skills/openspec-global`（`~/.agents/skills` 与 `~/.claude/skills`） |
+| 全局指令 | `~/.agents/AGENTS.md`、`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`、`~/.cursor/rules/00-dotf-global.mdc`、`~/.pi/agent/AGENTS.md`、`~/.qoder/AGENTS.md`、`~/.gemini/GEMINI.md` 的 `agents:instructions:` 漂移（`dotf tui` 的 Status / Conflicts 面板亦同源展示） |
 | Antigravity skills 桥接 | `~/.gemini/config/skills.json` 是否挂载 `~/.agents/skills`（`dotf agents -d` 的 `skills/antigravity-bridge`） |
-| 第三方 lock | `agents/skills.lock.yaml` 与安装副本 revision 是否一致 |
+| 通用 skills 分发 | 已统一迁往 `senv skill`（用 `senv skill list` / `senv skill check-upstream` 核对） |
 
-漂移的修复统一是 `dotf agents -c`（本 skill 与全局指令都从 `agents/` 下发），不要手改安装产物。
+全局指令、Antigravity 桥接与 OpenSpec skills 漂移的修复统一是 `dotf agents -c`，不要手改安装产物。
 
 ## L1 安全与边界检查的口径
 
@@ -113,7 +112,7 @@ L1 失败时 handler 输出不回放、report 里只有汇总行；在仓库根�
 |---|---|
 | 未初始化 / 缺运行时 / 选 profile | `references/init.md` |
 | 缺模块、要补装、要重配 | `references/install.md` |
-| skills / 全局指令漂移 | `dotf agents -c`（install.md 的 config 段） |
+| 全局指令 / 桥接 / OpenSpec 漂移 | `dotf agents -c`（install.md 的 config 段） |
 | 模块配置漂移 / 旧软链迁移 | `dotf config --check` → `dotf config --apply`；migration 单独 `--migrate-links` |
 | 失败的上一轮动作 | `dotf retry` |
 

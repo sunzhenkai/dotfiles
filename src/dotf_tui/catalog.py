@@ -9,15 +9,11 @@ from pathlib import Path
 _SCRIPTS = Path(__file__).resolve().parent.parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
-if str(_SCRIPTS / "agents") not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS / "agents"))
 
 from dotf_core import registry as modules  # noqa: E402
-from desired_set import approved_skill_ids, resolve_skill_desired_set  # noqa: E402
 
 
 MODULE_ACTIONS = ("install", "config", "doctor", "uninstall", "deconfig")
-SKILL_ACTIONS = ("skill.apply", "skill.remove")
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,27 +56,6 @@ def list_module_selectables(os_id: str | None = None) -> list[Selectable]:
     return items
 
 
-def list_agent_selectables(root: Path, *, home: Path | None = None) -> list[Selectable]:
-    try:
-        desired = resolve_skill_desired_set(root, home=home)
-    except Exception:
-        desired = frozenset()
-    listed = approved_skill_ids(root) | desired
-    items: list[Selectable] = []
-    for skill_id in sorted(item for item in listed if not item.startswith("openspec-")):
-        state = "desired" if skill_id in desired else "available"
-        for action in SKILL_ACTIONS:
-            items.append(
-                Selectable(
-                    label=f"{skill_id} / {action}",
-                    action=action,
-                    selector=f"skill:{skill_id}",
-                    zone="agent",
-                    status=state,
-                )
-            )
-    return items
-
-
 def all_selectables(root: Path, *, os_id: str | None = None, home: Path | None = None) -> list[Selectable]:
-    return list_module_selectables(os_id) + list_agent_selectables(root, home=home)
+    del root, home
+    return list_module_selectables(os_id)

@@ -34,36 +34,6 @@ mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 # Isolate acceptance from inherited cloud credentials so no real credential can persist.
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 
-printf '%s\n' "==> offline locked default skills"
-PYTHONPATH="$ROOT/src/agents:$ROOT/src" "$PYTHON_BIN" - "$ROOT" <<'PY'
-import sys
-from pathlib import Path
-
-import yaml
-
-from dotf_core.overlays import upsert_local_overlay
-
-
-root = Path(sys.argv[1]).resolve()
-catalog = yaml.safe_load((root / "agents" / "skills.yaml").read_text(encoding="utf-8"))
-# 只有第三方 skill 依赖网络获取；一手 skill 来自仓库，保持启用以检验 sync 路径。
-third_party_ids = sorted(
-    (skill["id"] if isinstance(skill, dict) else skill)
-    for group in (catalog.get("groups") or {}).values()
-    if isinstance(group, dict) and group.get("type") == "third-party"
-    for skill in (group.get("skills") or [])
-)
-
-
-def mutate(agents: dict) -> None:
-    agents["profile"] = "research"
-    agents["disabled_skills"] = third_party_ids
-
-
-upsert_local_overlay(root, mutate, home=Path.home())
-print(f"disabled_skills={len(third_party_ids)}")
-PY
-
 snapshot_paths() {
   "$PYTHON_BIN" - "$@" <<'PY'
 import hashlib
@@ -217,7 +187,7 @@ case "$(cat "$config_second")" in
     ;;
 esac
 
-printf '%s\n' "==> offline first-party Agent skills sync"
+printf '%s\n' "==> offline Agent sync (instructions + bridge + openspec)"
 STUB_BIN="$TMP_ROOT/offline-bin"
 NETWORK_ATTEMPTED="$TMP_ROOT/network-attempted"
 mkdir -p "$STUB_BIN"
@@ -234,9 +204,9 @@ export PATH="$STUB_BIN:$PATH"
 
 agents_first="$TMP_ROOT/agents-first.log"
 "$BASH_BIN" "$ROOT/scripts/modules/agents/sync.sh" all >"$agents_first"
-# 首次 sync 应安装 instructions 或 defaults（third-party skills 已迁至 defaults）
-if ! grep -Eq 'done (instructions|defaults [^:]*): .*changed=[1-9][0-9]*' "$agents_first"; then
-  echo "error: first Agent sync did not report instructions or defaults changed" >&2
+# 首次 sync 应安装全局 instructions
+if ! grep -Eq 'done instructions: .*changed=[1-9][0-9]*' "$agents_first"; then
+  echo "error: first Agent sync did not report instructions changed" >&2
   exit 1
 fi
 if [ -e "$NETWORK_ATTEMPTED" ]; then
@@ -250,7 +220,6 @@ agents_backups_before="$(backup_count)"
 agents_second="$TMP_ROOT/agents-second.log"
 "$BASH_BIN" "$ROOT/scripts/modules/agents/sync.sh" all >"$agents_second"
 # 第二次 sync 应全部 unchanged（instructions 不再变化）
-# defaults 区段因为 disabled_skills 覆盖全部第三方 skill 而为空，unchanged=0 是预期行为
 if ! grep -Eq 'done instructions: changed=0 pruned=0 unchanged=[1-9][0-9]*' "$agents_second"; then
   echo "error: second Agent sync instructions was not fully unchanged" >&2
   exit 1

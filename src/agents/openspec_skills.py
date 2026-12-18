@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -18,7 +19,6 @@ _SCRIPTS = Path(__file__).resolve().parent.parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from defaults import first_party_skill_ids
 from layouts import (
     LAYOUTS,
     OPENSPEC_IDENTITY,
@@ -41,11 +41,11 @@ from managed_runtime import (
     on_takeover_from_env,
     skill_id_from_target,
 )
-from sync import inject_kiro_arguments
 from dotf_core.paths import dotf_state_dir
 
 OPENSPEC_CACHE_DIRNAME = "openspec-skills-cache"
 OPENSPEC_VERSION_TIMEOUT = 15
+_POSITIONAL_RE = re.compile(r"\$\{\d+\}")
 
 
 class OpenSpecSkillsError(RuntimeError):
@@ -70,11 +70,18 @@ def render_openspec_skill_bytes(skill_dir: Path, skill_id: str) -> bytes:
     return content
 
 
+def _inject_kiro_arguments(body: str) -> str:
+    """Kiro slash skills only receive arguments through an explicit marker."""
+    if "$ARGUMENTS" in body or _POSITIONAL_RE.search(body):
+        return body
+    return body.rstrip() + "\n\n$ARGUMENTS\n"
+
+
 def render_openspec_kiro_skill_bytes(skill_dir: Path, skill_id: str) -> bytes:
     text = render_openspec_skill_bytes(skill_dir, skill_id).decode("utf-8")
     if not text.endswith("\n"):
         text += "\n"
-    return inject_kiro_arguments(text).encode("utf-8")
+    return _inject_kiro_arguments(text).encode("utf-8")
 
 
 def renderers_for(layout: SkillLayout):
@@ -240,13 +247,22 @@ def _resolve_cached_openspec_skills(
         project_dir = staged / "project"
         if project_dir.exists():
             shutil.rmtree(project_dir, ignore_errors=True)
-        try:
-            os.replace(staged, entry)
-        except OSError:
-            if not entry.is_symlink() and _is_valid_cached_skills(cached_skills):
-                return cached_skills
+        # `openspec init` may create ~/.config/openspec/config.json on a fresh
+        # HOME; re-compute the cache key so the next sync hits the cache.
+        post_key = _openspec_cache_key(openspec, home=home) or key
+        final_entry = root / post_key
+        final_skills = final_entry / "skills"
+        if final_entry.is_symlink():
             return None
-        return cached_skills
+        if final_entry != entry and final_entry.exists():
+            shutil.rmtree(final_entry, ignore_errors=True)
+        try:
+            os.replace(staged, final_entry)
+        except OSError:
+            if not final_entry.is_symlink() and _is_valid_cached_skills(final_skills):
+                return final_skills
+            return None
+        return final_skills
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
 
@@ -350,12 +366,12 @@ def install_openspec_skills(
     policy = on_conflict if on_conflict is not None else on_conflict_from_env()
     takeover = on_takeover if on_takeover is not None else on_takeover_from_env()
 
-    # Defense in depth: reject any first-party skill named like an OpenSpec CLI
-    # skill, whether catalogued or present only as a raw agents/skills/<id>/ dir.
-    declared = set(first_party_skill_ids(root))
+    # Defense in depth: reject any local agents/skills/<id>/ dir named like an
+    # OpenSpec CLI skill so generated openspec* skills never collide with repo sources.
+    declared: set[str] = set()
     skills_root = root / "agents" / "skills"
     if skills_root.is_dir():
-        declared |= {
+        declared = {
             path.name
             for path in skills_root.iterdir()
             if path.is_dir() and (path / "SKILL.md").is_file()

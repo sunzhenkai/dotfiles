@@ -3,7 +3,7 @@
 
 Replaces the bash subprocess storm in scripts/run_plan.sh: plan validation,
 dependency blocking, journal checkpointing, terminal sanitization, progress
-rendering, L0 doctor, generic registry config/deconfig, and skill desired ops
+rendering, L0 doctor, and generic registry config/deconfig
 all execute inside one Python process. Subprocesses are spawned only for real
 shell handlers (install.sh, uninstall.sh, custom config.sh/deconfig.sh, and
 explicit --deep L1 doctor.sh).
@@ -588,8 +588,6 @@ def _blocked_reason(
     if module in failed_modules:
         return "same-module-failed"
     if module not in dependencies_map:
-        if plan_protocol.is_artifact_module(module):
-            return None
         raise KeyError(module)
     for dep in dependencies_map[module]:
         if dep in failed_modules:
@@ -1107,29 +1105,7 @@ def _dispatch_action(
         sink.feed_line(res.status)
         return summary.Outcome("failed", module, action, elapsed_ms(), 1, res.status)
 
-    # 4. Agent skill desired ops (in-process)
-    if action.startswith("skill."):
-        _mark_loaded(module, action, "agents")
-        from agents import desired_ops
-
-        writer = _LineWriter(sink.feed_line)
-        saved_env = {k: os.environ.get(k) for k in ("DOTFILES_ROOT", "DOTF_MODULE", "DOTF_ACTION")}
-        os.environ["DOTFILES_ROOT"] = str(repo_root)
-        os.environ["DOTF_MODULE"] = module
-        os.environ["DOTF_ACTION"] = action
-        try:
-            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
-                rc = desired_ops.run_desired_op(action, module, root=repo_root)
-            writer.flush()
-        finally:
-            for k, v in saved_env.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        return _normalize_bash_outcome(module, action, rc, elapsed_ms(), sink.handler_result)
-
-    # 5. Generic registry config (in-process for copy/merge/render; bash fallback for symlink)
+    # 4. Generic registry config (in-process for copy/merge/render; bash fallback for symlink)
     if action == "config":
         _mark_loaded(module, "config", "registry")
         if mod_record is None or not modules.has_config(mod_record):

@@ -1,7 +1,7 @@
 """dotf 入口：主体优先语法分发（旧 bin/dotf main() 的 Python 平移）。
 
 语法：dotf <module...> -i|-c|-d|-ic|-id|-cd|-icd [--uninstall|--deconfig]
-      dotf <独立命令> [参数...]   # pull/init/path/status/config/tui/agents/skills/retry
+      dotf <独立命令> [参数...]   # pull/init/path/status/config/tui/retry
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import sys
 
 from .commands import (
-    cmd_agents_artifact,
     cmd_config,
     cmd_init,
     cmd_outdated,
@@ -17,7 +16,6 @@ from .commands import (
     cmd_path,
     cmd_pull,
     cmd_retry,
-    cmd_skills,
     cmd_status,
     cmd_tui,
     cmd_update,
@@ -150,12 +148,6 @@ def _dispatch(ctx: Ctx, args: list[str]) -> int:
         if a == "tui":
             _guard_independent("tui", modules, acting(), "错误: tui 为独立命令，不能与模块或动作旗标混用")
             return cmd_tui(ctx, args[i + 1 :])
-        if a == "agents" and (args[i + 1] if i + 1 < len(args) else "") == "skill":
-            _guard_independent("agents skill", modules, acting(), "错误: agents skill 为独立命令")
-            return cmd_agents_artifact(ctx, args[i + 1 :])
-        if a == "skills":
-            _guard_independent("skills", modules, acting())
-            return cmd_skills(ctx, args[i + 1 :])
         if a == "status":
             _guard_independent("status", modules, acting())
             return cmd_status(ctx, args[i + 1 :])

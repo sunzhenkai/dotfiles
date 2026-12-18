@@ -25,17 +25,9 @@ if str(_SCRIPTS) not in sys.path:
 
 from common import Catalog, TOOLS  # noqa: E402
 from instructions import compile_instructions_plan  # noqa: E402
-from layouts import (  # noqa: E402
-    FIRST_PARTY_IDENTITY,
-    LAYOUTS,
-    SHARED_LAYOUT,
-    identity_prefix,
-    owner_prefix,
-    skills_target,
-)
-from managed_runtime import AgentRuntimeError, compile_skills_plan  # noqa: E402
+from layouts import LAYOUTS, skills_target  # noqa: E402
+from managed_runtime import AgentRuntimeError  # noqa: E402
 from openspec_skills import openspec_command  # noqa: E402
-from sync import renderers_for  # noqa: E402
 from dotf_core import term  # noqa: E402
 from dotf_core.paths import (  # noqa: E402
     PathBoundaryError,
@@ -242,126 +234,6 @@ def _record_state(
 def _counts_message(counts: Mapping[str, int]) -> str:
     order = ("managed", "missing", "changed", "stale", "unowned", "conflict", "permission", "malformed")
     return " ".join(f"{name}={counts.get(name, 0)}" for name in order)
-
-
-def _check_skills_plan(
-    root: Path,
-    report: DoctorReport,
-    *,
-    home: Path,
-    state_home: Path | None,
-    renderer: Callable[[Path, str], bytes],
-    target_root: Path,
-    owner_prefix: str,
-    identity_prefix: str,
-    label: str,
-) -> None:
-    """Reuse the runtime planner; never approximate manifest/target drift."""
-    try:
-        from desired_set import DesiredSetError, resolve_skill_desired_set
-
-        only_ids = None
-        try:
-            only_ids = resolve_skill_desired_set(root, home=home)
-        except DesiredSetError:
-            only_ids = None
-        plan = compile_skills_plan(
-            root,
-            renderer,
-            home=home,
-            state_home=state_home,
-            target_root=target_root,
-            owner_prefix=owner_prefix,
-            identity_prefix=identity_prefix,
-            only_ids=only_ids,
-            # Doctor reports raw drift: compile with the strict policies so
-            # owned drift and unowned targets surface as conflicts regardless
-            # of the sync-time default (which backs them up and continues).
-            on_conflict="block",
-            on_takeover="skip",
-        )
-    except (AgentRuntimeError, OSError, SystemExit, ValueError) as exc:
-        planner_id = "planner" if label == "shared" else f"{label}-planner"
-        report.add("skills", planner_id, STATUS_FAIL, f"{label} planner unavailable: {exc}")
-        return
-    counts = Counter({name: 0 for name in (
-        "managed", "missing", "changed", "stale", "unowned", "conflict", "permission", "malformed"
-    )})
-    statuses: list[str] = []
-    if plan.manifest_status == "malformed":
-        counts["malformed"] += 1
-        if label == "shared":
-            statuses.append(
-                _record_state(
-                    report,
-                    "skills",
-                    "manifest-malformed",
-                    "malformed",
-                    str(dotf_state_dir(state_home=plan.state_home) / "agents-manifest.json"),
-                    "ownership manifest",
-                )
-            )
-    for index, operation in enumerate(plan.operations):
-        if operation.prior is not None:
-            counts["managed"] += 1
-        category: str | None = None
-        detail = operation.conflict or operation.state
-        if operation.state == "create" and operation.actual_state == "missing":
-            category = "missing"
-        elif operation.state == "update":
-            category = "changed"
-        elif operation.state == "prune":
-            category = "stale"
-        elif operation.state == "permission":
-            category = "permission"
-        elif operation.state == "conflict":
-            reason = (operation.conflict or "").lower()
-            if "without agents ownership" in reason:
-                category = "unowned"
-                counts["conflict"] += 1
-            elif "symlink" in reason or "unsafe" in reason or operation.actual_state in {"unsafe", "symlink"}:
-                category = "link-boundary"
-                counts["conflict"] += 1
-            elif "malformed" in reason:
-                category = None  # represented once by manifest-malformed
-            else:
-                category = "conflict"
-        if category is not None:
-            count_name = "conflict" if category == "link-boundary" else category
-            counts[count_name] += 1
-            statuses.append(
-                _record_state(
-                    report,
-                    "skills",
-                    (
-                        f"runtime-{category}-{index}"
-                        if label == "shared"
-                        else f"{label}-runtime-{category}-{index}"
-                    ),
-                    category,
-                    operation.target,
-                    detail,
-                )
-            )
-    summary_status = max(statuses, key=lambda value: _STATUS_ORDER[value]) if statuses else STATUS_PASS
-    sync_plan_id = "sync-plan" if label == "shared" else f"{label}-sync-plan"
-    report.add("skills", sync_plan_id, summary_status, f"{label} runtime plan " + _counts_message(counts))
-
-
-def check_skills_plan(root: Path, report: DoctorReport, *, home: Path, state_home: Path | None = None) -> None:
-    """Check the shared runtime and every tool-specific mirror."""
-    for layout in LAYOUTS:
-        _check_skills_plan(
-            root,
-            report,
-            home=home,
-            state_home=state_home,
-            renderer=renderers_for(layout),
-            target_root=skills_target(layout, home),
-            owner_prefix=owner_prefix(layout, "first-party"),
-            identity_prefix=identity_prefix(layout, FIRST_PARTY_IDENTITY),
-            label=layout.key,
-        )
 
 
 def check_openspec_skills(report: DoctorReport, *, home: Path) -> None:
@@ -1025,7 +897,6 @@ def build_report(args: argparse.Namespace) -> DoctorReport:
     profile = report.profile
     _safe_check(report, "env", "environment", lambda: check_env(cat, report, profile))
     _safe_check(report, "tools", "runtime-tools", lambda: check_tools(cat, report, profile))
-    _safe_check(report, "skills", "sync-plan-unavailable", lambda: check_skills_plan(root, report, home=home))
     _safe_check(report, "skills", "openspec-unavailable", lambda: check_openspec_skills(report, home=home))
     _safe_check(report, "skills", "antigravity-bridge-unavailable", lambda: check_antigravity_skills_bridge(report, home=home))
     _safe_check(report, "instructions", "sync-plan-unavailable", lambda: check_instructions_plan(root, report, home=home))

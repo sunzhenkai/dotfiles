@@ -11,31 +11,11 @@
 _Avoid_: 工具, 包, package, 软件（作为清单行）, 配置项目, 项目（指单个 Module 时）
 
 **Skill**:
-一条可分发技能；本机上管理的就是这份制品本身。apply / remove 以机器为粒度，所有读取共享 skills 目录的工具一起生效。
+通用 Agent Skill 分发已统一迁往 `senv skill`。本仓仅保留 `agents/skills/dotfiles/` 作为 `dotfiles` skill 源码（由 `senv skill` 消费），以及由 `openspec init` 本地生成的 `openspec-*` skills 同步。
 _Avoid_: 插件, prompt, command（command 是另一种制品）
 
-**Skill Catalog**:
-`agents/skills.yaml`，全部 Skill 的唯一编目，**按 group 组织**。组声明 `type`（一手/第三方）与第三方 `source`/`package`，成员只写 id（或 `- id` + `optional: true` + 可选 `aliases` 映射）。**没有 default 字段**：编目内即自动全量安装，`optional: true` 条目是唯一例外（默认不装、可经 overlay 按需启用）；不想保留就注释掉条目。`aliases` 是 CLI 短名，overlay / lock / Desired Set 仍只认正规 id。desired_set / lock 校验 / overlay / CLI 都读它。
-_Avoid_: skills-defaults（旧名）, 打平列表, skill 清单（含糊）
-
-**First-Party Skill**:
-来源是仓库内 `agents/skills/<id>/` 的 Skill。编目里 `type: first-party`；不带 hash/revision，目录即真相，但目录必须被编目覆盖。当前只有一个 `dotfiles`—— `dotf` CLI 的使用说明（原 4 个项目级 skill 合并），默认全局安装。自有共享 skill 已迁至 `sunzhenkai/solo-skills`（以第三方 group 消费）。
-_Avoid_: 自家 skill, 内置 skill, vendor 副本
-
-**Third-Party Skill**:
-来源由 lock 固定的 Skill，编目里 `type: third-party`，并声明 `source: registry | github` 与 `package`；revision / hash / license / audit 只在 lock，编目只引用。
-_Avoid_: 外部 skill, 上游 skill（作为制品名）
-
-**Locked Skill**:
-第三方 Skill 中 lock 已批准其不可变 revision 的那条。被注释出编目的 Locked Skill 不自动装，也不能经 overlay 引用；要重新启用需取消注释。
-_Avoid_: 未锁定 skill, 浮动上游
-
-**Skill Group**:
-编目的组织与 CLI 单位：组声明来源属性（`type` / `source` / `package`），成员写 id。一手 skill 进 first-party 组（当前只有 `dotfiles`；自有共享 skill 在 `solo-skills` 第三方组），第三方按来源分。group 不承载信任模型（那是 `type`）。组名兼作 CLI 展开单位，`dotf skills -i <group>` 装整组；名字解析先匹配 group、再匹配 skill id 或 alias、最后透传 npx。
-_Avoid_: type（两者正交）, 包, 命名空间（含糊）
-
 **Skill Layout**:
-Skill 的安装目标，清单在 `src/agents/layouts.py`：`shared`（`~/.agents/skills`）、`claude`（`~/.claude/skills`）。`kiro` layout 已停用（2026-11），保留注释形式以便恢复。每个 layout × 来源（一手 / 第三方 / OpenSpec）派生各自的 owner 前缀，因为 runtime manifest 是全 layout 共用的一份，前缀必须互不重叠。claude 目标走与 shared 相同的渲染（Claude Code 自己消费 `$ARGUMENTS`；旧的 Kiro 目标才会补 `$ARGUMENTS`）。
+`openspec-*` CLI skill 的安装目标，清单在 `src/agents/layouts.py`：`shared`（`~/.agents/skills`）、`claude`（`~/.claude/skills`）。`kiro` layout 已停用（2026-11），保留注释形式以便恢复。每个 layout 派生各自的 `openspec` owner 前缀（`agents:openspec:` / `agents:claude-openspec:`）；历史已退役的 `agents:skill:*` / `agents:third-party:*` / `agents:kiro-*` manifest 条目会在 `dotf agents -c` 时无条件解除所有权登记而不删除磁盘文件。
 _Avoid_: 工具（那是 vendor 身份，不是安装目标）, 镜像, target root（实现细节）
 
 **Kind**:
@@ -43,7 +23,7 @@ _Avoid_: 工具（那是 vendor 身份，不是安装目标）, 镜像, target r
 _Avoid_: 物种（口语）, 用 install 字段隐式表达, 第二引擎（指 agents 引擎时）
 
 **TUI**:
-显式命令 `dotf tui` 打开的交互皮肤：Modules 一区，Skill 一区。不占领无参数 `dotf`，v1 不替换编号点选。
+显式命令 `dotf tui` 打开的交互皮肤：Modules / Status / Conflicts 三个 Tab。不占领无参数 `dotf`，v1 不替换编号点选。
 _Avoid_: 控制面, 新安装器, 默认 `dotf`
 
 ### Actions
@@ -56,16 +36,8 @@ _Avoid_: 删除, remove（作动作名）, 卸载（当它同时指软件和配�
 模块上与 config 对称的反动作：只撤 owned 且内容仍等于上次受管 hash 的目标。可走通用所有权撤回，不必每模块手写。
 _Avoid_: uninstall config, 删除配置, 清目录
 
-**apply**:
-Skill 的正动作：写入 Desired Set 并 sync，使制品存在。CLI 入口与 TUI 按钮必须成对出现。
-_Avoid_: install, config（用在 Skill 上时）
-
-**remove**:
-Skill 的反动作：移出 Desired Set 并 prune owned 目标；两步同一次计划，缺一不可。
-_Avoid_: uninstall, deconfig（用在 Skill 上时）, 只删文件
-
 **re-apply**:
-对已有动作再跑一次（模块的 install / config，或 Skill 的 apply）。不是新的生命周期动词。
+对已有动作再跑一次（模块的 install / config）。不是新的生命周期动词。
 _Avoid_: update, 更新（作为动作名）
 
 **Conflict**:
@@ -77,14 +49,10 @@ _Avoid_: drift（当已能判定是 Conflict 时）, 损坏, 自动覆盖, 用 C
 _Avoid_: Conflict（那是已 owned 的漂移）, 外来文件（含糊）, 无主（口语）
 
 **Takeover**:
-把 Unowned Target（内容不等价）先 backup 再写入受管字节并首次登记 ownership 的动作。与 Conflict 的 `--on-conflict=backup` 分家；默认执行（`--takeover=backup`），`--takeover=skip`（环境变量 `DOTF_TAKEOVER`）跳过并保持冲突。一次策略覆盖整次 agents sync（一手 / defaults / OpenSpec）；config 部署（`dotf <module> -c`）同语义但默认仍为 skip + TTY 确认（见 ADR-0024）。根目录内（`target_root` 之下）的软链在默认策略下只 `unlink` 软链本身（不跟随目标）再写入受管副本，严格模式保持冲突；根目录本身软链、类型不符、foreign owner 等其余冲突不可接管，保持 fail closed。
+把 Unowned Target（内容不等价）先 backup 再写入受管字节并首次登记 ownership 的动作。与 Conflict 的 `--on-conflict=backup` 分家；默认执行（`--takeover=backup`），`--takeover=skip`（环境变量 `DOTF_TAKEOVER`）跳过并保持冲突。一次策略覆盖整次 agents sync（instructions / bridge / OpenSpec）；config 部署（`dotf <module> -c`）同语义但默认仍为 skip + TTY 确认（见 ADR-0024）。根目录内（`target_root` 之下）的软链在默认策略下只 `unlink` 软链本身（不跟随目标）再写入受管副本，严格模式保持冲突；根目录本身软链、类型不符、foreign owner 等其余冲突不可接管，保持 fail closed。
 _Avoid_: on-conflict（管 owned 漂移）, adopt（只用于字节已等价）, 强制覆盖
 
 ### Scope
-
-**Desired Set**:
-这台机器同步之后应该存在的 Skill。默认 = 编目内非 optional id ∪ overlay 显式启用，再减去 overlay 停用。不含 OpenSpec 生成的 skill，不含未锁定第三方；optional 编目条目只有被 overlay 启用才进入。
-_Avoid_: catalog（那是仓库编目）, 清单（含糊）
 
 **Dependent**:
 `depends_on` 指向某模块的另一个模块。只要 Dependent 仍在，被依赖模块的 uninstall 必须拒绝。
@@ -107,5 +75,5 @@ _Avoid_: 操作文件执行器, 安装器, 调度器（与 planner 混称）
 ### Surfaces
 
 **CLI**:
-脚本与自动化的对外入口。模块反动作与 Skill 的 apply / remove 必须先有 CLI，TUI 只调用它们。
+脚本与自动化的对外入口。模块正/反动作必须先有 CLI，TUI 只调用它们。
 _Avoid_: 旧入口, 旁路, 仅 TUI 能做的动作

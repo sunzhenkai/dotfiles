@@ -17,9 +17,7 @@ PLAN_HEADER = "DOTF_EXECUTION_PLAN"
 PLAN_VERSION = 1
 PLAN_SUCCESS_MARKER = "DOTF_PLAN_COMPLETE_V1"
 ACTION_ORDER = ("install", "config", "doctor", "uninstall", "deconfig")
-AGENT_ACTIONS = ("skill.apply", "skill.remove")
-ALL_ACTIONS = ACTION_ORDER + AGENT_ACTIONS
-SKILL_PREFIX = "skill:"
+ALL_ACTIONS = ACTION_ORDER
 PLAN_KEYS = {
     "header",
     "version",
@@ -75,38 +73,14 @@ def _capabilities(mod: dict[str, Any]) -> list[str]:
     return out
 
 
-def is_agent_action(action: str) -> bool:
-    return action in AGENT_ACTIONS
-
-
-def is_artifact_module(name: str) -> bool:
-    return name.startswith(SKILL_PREFIX)
-
-
-def parse_artifact_selector(name: str) -> tuple[str, str, str | None]:
-    """Return (kind, artifact_id, tool_or_none)."""
-    if name.startswith(SKILL_PREFIX):
-        skill_id = name[len(SKILL_PREFIX) :]
-        if not skill_id or "/" in skill_id or skill_id.startswith("openspec-"):
-            raise ProtocolError(f"非法 skill 选择器: {name}")
-        return "skill", skill_id, None
-    raise ProtocolError(f"不是制品选择器: {name}")
-
-
 def action_declared(action: str, caps: list[str]) -> bool:
     if action == "deconfig":
         return "config" in caps
     return action in caps
 
 
-def artifact_dependency_digest(module: str, action: str) -> str:
-    return hashlib.sha256(_canonical({"module": module, "action": action})).hexdigest()
-
-
 def normalize_requested_actions(actions: list[str]) -> list[str]:
-    module_part = [item for item in ACTION_ORDER if item in actions]
-    agent_part = [item for item in AGENT_ACTIONS if item in actions]
-    return module_part + agent_part
+    return [item for item in ACTION_ORDER if item in actions]
 
 
 def handler_digest(
@@ -161,15 +135,6 @@ def module_records(
 
 def dependency_digest(document: dict[str, Any], name: str) -> str:
     """Hash one planned module's complete recursive dependency declaration."""
-    if is_artifact_module(name):
-        actions = [
-            item["action"]
-            for item in document.get("actions") or []
-            if isinstance(item, dict) and item.get("module") == name
-        ]
-        if not actions:
-            raise ProtocolError(f"依赖摘要引用未知制品: {name}")
-        return artifact_dependency_digest(name, ",".join(actions))
     records = document.get("modules")
     if not isinstance(records, list):
         raise ProtocolError("modules 必须为列表")
@@ -442,10 +407,7 @@ def validate(document: dict[str, Any], *, dry_run: bool = False) -> dict[str, An
         _text(action_record["reason"], f"actions[{pos - 1}].reason")
         if action not in ALL_ACTIONS:
             raise ProtocolError(f"未知动作: {action}")
-        if is_agent_action(action):
-            if not is_artifact_module(name):
-                raise ProtocolError(f"制品动作必须使用 skill: 选择器: {name}/{action}")
-        elif name not in names:
+        if name not in names:
             raise ProtocolError(f"动作引用未知或截断模块: {name}")
         pair = (name, action)
         if pair in seen_pairs:
@@ -467,13 +429,8 @@ def validate(document: dict[str, Any], *, dry_run: bool = False) -> dict[str, An
         for name in reversed(names)
         if "uninstall" in planned_by_module.get(name, [])
     )
-    expected_pairs.extend(
-        pair for pair in actual_pairs if is_agent_action(pair[1])
-    )
     if actual_pairs != expected_pairs:
         raise ProtocolError("动作缺失、截断或生命周期/依赖顺序无效")
-    if any(is_agent_action(action) and action not in requested_actions for _, action in actual_pairs):
-        raise ProtocolError("制品动作超出请求动作")
     return document
 
 

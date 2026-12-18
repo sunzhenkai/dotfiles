@@ -42,13 +42,13 @@ src/dotf_cli/
 | `dotf path` | cmd_path | 纯输出 |
 | `dotf status` | cmd_status | 现有 `--json` 字段名不动 |
 | `dotf config` | cmd_config + dotf_core.config_audit | 复用只读 config plan 对账已部署模块；`--apply` 只处理 changed，migration/conflict/error 分开 |
-| `dotf tui` | cmd_tui | 仍 `python -m dotf_tui`；保留 tty 检查 |
-| `dotf agents skill ...` | cmd_agents_artifact | 直接调 `src/agents/` |
-| `dotf skills ...` | cmd_skills | `-c` 全量受管安装；`-i/-r` 的 group→id→npx 解析顺序不变（ADR-0012） |
+| `dotf tui` | cmd_tui | 仍 `python -m dotf_tui`；保留 tty 检查（Modules / Status / Conflicts 三 Tab） |
 | `dotf retry` | cmd_retry | 读执行状态重放 |
 | `dotf <mod> -i -c -d` | do_*_one + plan_and_run | 进程内调用 `dotf_core.planner` 出 plan，交 `dotf_core.executor` 执行（`scripts/run_plan.sh` 为薄兼容入口；各模块 `.sh` Handler 不动） |
 | 反动作 `-u` / `--deconfig` | 同上 | 守卫校验平移（Dependent、Conflict 语义不变） |
 | 无参数 / 旧语法 | reject_legacy_syntax | 守卫原样平移，报错文案不动 |
+
+> 注（2026-12）：通用 Agent Skill 分发已统一迁往 `senv skill`，`dotf skills`、`dotf agents skill` 与 `skill.apply`/`skill.remove` 动作已从 `dotf_cli`/`dotf_core`/`dotf_tui` 移除。
 
 ## 输出契约
 

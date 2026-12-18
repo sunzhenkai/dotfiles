@@ -172,17 +172,6 @@ def module_has_action(mod: dict[str, Any], action: str) -> bool:
     return False
 
 
-def _split_selectors(names: list[str]) -> tuple[list[str], list[str]]:
-    registry: list[str] = []
-    artifacts: list[str] = []
-    for name in names:
-        if plan_protocol.is_artifact_module(name):
-            artifacts.append(name)
-        else:
-            registry.append(name)
-    return registry, artifacts
-
-
 def _check_uninstall_dependents(
     uninstall_names: set[str],
     by_name: dict[str, dict[str, Any]],
@@ -293,10 +282,6 @@ def build_plan(
         if s not in seen_seed:
             seen_seed.add(s)
             unique_seeds.append(s)
-    registry_seeds, artifact_seeds = _split_selectors(unique_seeds)
-    unique_seeds = registry_seeds
-    for artifact in artifact_seeds:
-        reasons.setdefault(artifact, "explicit")
 
     # agents 聚合安装 → 拆成可展示的单工具 install（仅当请求含 install）
     if "install" in want_actions and "agents" in unique_seeds:
@@ -316,7 +301,7 @@ def build_plan(
         kept_seeds.append(s)
     unique_seeds = kept_seeds
 
-    if not unique_seeds and not artifact_seeds and not errors:
+    if not unique_seeds and not errors:
         # 允许空计划（例如空 profile）
         return Plan(
             os_id=resolved_os,
@@ -430,26 +415,6 @@ def build_plan(
             idx += 1
             plan_actions.append(
                 PlanAction(module=name, action="uninstall", reason=reason, index=idx)
-            )
-    for artifact in artifact_seeds:
-        try:
-            plan_protocol.parse_artifact_selector(artifact)
-        except plan_protocol.ProtocolError as exc:
-            errors.append(str(exc))
-            continue
-        for action in plan_protocol.AGENT_ACTIONS:
-            if action not in want_actions:
-                continue
-            if artifact.startswith(plan_protocol.SKILL_PREFIX) and not action.startswith("skill."):
-                continue
-            idx += 1
-            plan_actions.append(
-                PlanAction(
-                    module=artifact,
-                    action=action,
-                    reason=reasons.get(artifact, "explicit"),
-                    index=idx,
-                )
             )
 
     if errors:
@@ -568,8 +533,6 @@ def build_retry_plan(
         else:
             profile_modules = set(profile_plan.ordered_modules)
             for name in candidate_modules:
-                if plan_protocol.is_artifact_module(name):
-                    continue
                 if name not in profile_modules:
                     errors.append(f"模块 {name} 已不属于报告 profile={profile}")
 
@@ -594,10 +557,6 @@ def build_retry_plan(
         if (name, "uninstall") in pair_set:
             index += 1
             actions.append(PlanAction(module=name, action="uninstall", reason="retry", index=index))
-    for name, action in pair_set:
-        if plan_protocol.is_agent_action(action):
-            index += 1
-            actions.append(PlanAction(module=name, action=action, reason="retry", index=index))
     if len(actions) != len(pair_set):
         return Plan(os_id=os_id, profile=profile, detected_os=detected, errors=[
             "retry 候选未能由 planner 完整重建"

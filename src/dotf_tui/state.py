@@ -1,9 +1,8 @@
 """Read-only state fusion for the TUI manager.
 
-Composes three sources without writing any of them:
+Composes two sources without writing any of them:
 - ``modules-state.yaml`` for module install / config facts (owned by this change)
 - ``agents-manifest.json`` for config hash / target / mode (owned by ``agents``)
-- ``agents/env/overlay.*.yaml`` for the Skill Desired Set (owned by ``agents``)
 """
 
 from __future__ import annotations
@@ -22,8 +21,8 @@ from dotf_core import modules_state
 from dotf_core.overlays import catalog_from_repo, load_overlays  # noqa: F401  (lazy)
 from dotf_core.paths import dotf_state_dir
 
-# scripts/agents/ is a flat module directory (no __init__.py); expose it for
-# desired_set / overlays / managed_status lazy imports below.
+# src/agents/ is a flat module directory (no __init__.py); expose it for
+# instructions / managed_status lazy imports below.
 _AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 if str(_AGENTS_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENTS_DIR))
@@ -70,21 +69,6 @@ class ModuleRow:
             "deconfig": "X",
         }
         return "".join(icons[c] for c in self.capabilities if c in icons)
-
-
-@dataclass(frozen=True, slots=True)
-class SkillRow:
-    skill_id: str
-    source: Literal["desired", "available", "disabled"]
-    in_desired: bool
-
-    @property
-    def status_text(self) -> str:
-        return self.source
-
-    @property
-    def actions_text(self) -> str:
-        return "A" if self.in_desired else "a/X"
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,23 +295,6 @@ def load_instructions(root: Path) -> list[InstructionsRow]:
         else:
             drift = "unchanged"
         rows.append(InstructionsRow(target_id=target_id, drift=drift))  # type: ignore[arg-type]
-    return rows
-
-
-def load_skills(root: Path) -> list[SkillRow]:
-    """Build a Skill row from approved + desired Skill ids, excluding OpenSpec skill."""
-    from desired_set import approved_skill_ids, resolve_skill_desired_set
-
-    listed = approved_skill_ids(root)
-    try:
-        desired = resolve_skill_desired_set(root)
-    except Exception:
-        desired = frozenset()
-    rows: list[SkillRow] = []
-    for skill_id in sorted(item for item in listed if item != "openspec" and not item.startswith("openspec-")):
-        in_desired = skill_id in desired
-        source: Literal["desired", "available", "disabled"] = "desired" if in_desired else "available"
-        rows.append(SkillRow(skill_id=skill_id, source=source, in_desired=in_desired))
     return rows
 
 
