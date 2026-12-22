@@ -127,6 +127,8 @@ alias ccp='claude --permission-mode bypassPermissions'
 
 # others
 alias rmf='rm -f'
+# 重置残留的鼠标捕获(1000/1002/1003/1006)与备用屏(1049)，修复 pane 无法拖拽选中文本
+alias unmouse="printf '\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?1049l'"
 
 # fuzzy search by filename in current directory
 function findn() {
