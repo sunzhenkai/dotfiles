@@ -72,3 +72,4 @@ codex exec "review this change"    # 单次执行
 
 - `config.toml` 采用「base + local 合并生成」（非软链），以免 Codex 自动写入的 projects 污染仓库。
 - `~/.codex/` 下的其他状态文件（`auth.json`、`history.jsonl` 等）不纳入 dotfiles 管理。
+- `dotf codex -i` 同时安装 `@openai/codex` 与全局 `@agentclientprotocol/codex-acp`（并随 `dotf upgrade` / `dotf upgrade codex` 更新）；`dotf codex -c` 额外下发 `~/.acpx/codex-acp-wrapper.sh`（自动透传本机 `CODEX_PATH`）并合并 `~/.acpx/config.json` 的 `agents.codex` 条目，避免 `acpx` 命中旧 `npx` 缓存中的私带 `@openai/codex`。

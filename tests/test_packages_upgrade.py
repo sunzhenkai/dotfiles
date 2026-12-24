@@ -668,3 +668,76 @@ def test_offline_unknown_current_is_flagged(monkeypatch: pytest.MonkeyPatch, tmp
     assert item.status == "unknown"
     assert item.upgradable is False
     assert "offline" in (item.reason or "")
+
+
+def test_codex_target_includes_codex_acp_even_when_codex_is_brew(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    brew_prefix = tmp_path / "brew"
+    brew_bin = brew_prefix / "bin" / "brew"
+    brew_bin.parent.mkdir(parents=True)
+    brew_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    brew_bin.chmod(0o755)
+
+    codex_bin = brew_prefix / "bin" / "codex"
+    codex_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    codex_bin.chmod(0o755)
+
+    npm_prefix = tmp_path / "npm-global"
+    npm_bin = npm_prefix / "bin" / "npm"
+    npm_bin.parent.mkdir(parents=True)
+    npm_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    npm_bin.chmod(0o755)
+
+    def fake_run(argv: list[str], **kwargs):
+        if argv == [str(brew_bin), "--prefix"]:
+            return _cp(argv, 0, str(brew_prefix))
+        if argv == [str(brew_bin), "update", "--quiet"]:
+            return _cp(argv, 0, "")
+        if argv == [str(brew_bin), "outdated", "--json=v2"]:
+            return _cp(argv, 0, json.dumps({"formulae": [], "casks": []}))
+        if argv == [str(brew_bin), "list", "--formula", "--versions"]:
+            return _cp(argv, 0, "codex 0.179.0\n")
+        if argv == [str(brew_bin), "list", "--cask", "--versions"]:
+            return _cp(argv, 0, "")
+        if argv == [str(npm_bin), "ls", "-g", "--depth=0", "--json"]:
+            return _cp(
+                argv,
+                0,
+                json.dumps(
+                    {
+                        "dependencies": {
+                            "@agentclientprotocol/codex-acp": {"version": "2.16.0"},
+                        }
+                    }
+                ),
+            )
+        if argv == [str(npm_bin), "view", "@agentclientprotocol/codex-acp", "version"]:
+            return _cp(argv, 0, "2.17.0\n")
+        return _cp(argv, 1, "")
+
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+    monkeypatch.setattr(packages.mod_registry, "detect_os", lambda: "darwin")
+    monkeypatch.setattr(packages, "resolve_brew", lambda: (str(brew_bin), str(brew_prefix)))
+    monkeypatch.setattr(packages, "resolve_npm", lambda: (str(npm_bin), str(npm_prefix)))
+    monkeypatch.setattr(packages, "detect_system_pm", lambda: None)
+    monkeypatch.setattr(
+        packages,
+        "resolve_tool_bin",
+        lambda name, extra_dirs=(): str(codex_bin) if name == "codex" else None,
+    )
+
+    report = packages.check_packages(offline=False, targets=["codex"])
+    matched, unmatched = packages.validate_and_filter_targets(report, ["codex"])
+    assert not unmatched
+    names = {(i.backend, i.name, i.module) for i in matched}
+    assert ("brew", "codex", "codex") in names
+    assert ("npm", "@agentclientprotocol/codex-acp", "codex") in names
+
+    acp_item = next(i for i in matched if i.name == "@agentclientprotocol/codex-acp")
+    assert acp_item.status == "outdated"
+    assert acp_item.upgradable is True
+
+    acp_only, acp_unmatched = packages.validate_and_filter_targets(report, ["codex-acp"])
+    assert not acp_unmatched
+    assert [i.name for i in acp_only] == ["@agentclientprotocol/codex-acp"]

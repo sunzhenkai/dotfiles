@@ -870,6 +870,55 @@ def _antigravity_factory(home: Path):
     return produce
 
 
+def codex_acpx_config_merge(
+    existing: Mapping[str, Any] | None,
+    managed: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Overlay dotf-managed acpx ``agents.<name>`` entries while preserving local keys."""
+    result = copy.deepcopy(dict(existing or {}))
+    managed_agents = managed.get("agents")
+    if isinstance(managed_agents, Mapping):
+        existing_agents = result.get("agents")
+        merged_agents = (
+            copy.deepcopy(dict(existing_agents))
+            if isinstance(existing_agents, Mapping)
+            else {}
+        )
+        for name, entry in managed_agents.items():
+            merged_agents[name] = copy.deepcopy(entry)
+        result["agents"] = merged_agents
+    for key, value in managed.items():
+        if key != "agents":
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def _codex_acpx_config_factory(home: Path):
+    def produce(context: ProducerContext) -> ProducedContent:
+        source = context.source_files["."]
+        try:
+            text = source.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ConfigDeployError("Codex acpx config.json is not UTF-8") from exc
+        expanded = text.replace(_HOME_PLACEHOLDER, str(home))
+        if _HOME_PLACEHOLDER in expanded:
+            raise ConfigDeployError("Codex acpx config.json left an @HOME@ placeholder")
+        managed = _json_object(expanded.encode("utf-8"), label="Codex source acpx config.json")
+        actual_raw = context.actual_files.get(".")
+        actual = _json_object(actual_raw, label="Codex target acpx config.json")
+        merged = codex_acpx_config_merge(actual or None, managed)
+        content: bytes | dict[str, Any] = (
+            actual_raw if actual_raw is not None and merged == actual else merged
+        )
+        return ProducedContent(
+            content,
+            format="json",
+            reconcile_owned=actual_raw is not None,
+        )
+
+    return produce
+
+
 def producer_for(
     module_name: str,
     *,
@@ -881,6 +930,8 @@ def producer_for(
     repo = Path(repo_root).absolute()
     home_path = Path(home).absolute()
     if config_id is not None:
+        if module_name == "codex" and config_id == "acpx-config":
+            return _codex_acpx_config_factory(home_path)
         if module_name == "pi" and config_id in {"web-search-xdg", "web-search-legacy"}:
             return _pi_web_search_factory()
         raise ConfigDeployError(

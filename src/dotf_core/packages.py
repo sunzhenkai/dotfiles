@@ -127,7 +127,9 @@ NPM_PACKAGE_REGISTRIES: dict[str, str] = {
     "dingtalk-workspace-cli": "https://registry.npmmirror.com",
 }
 
-NPM_OFFICIAL_FALLBACK_PACKAGES = frozenset({"@earendil-works/pi-coding-agent"})
+NPM_OFFICIAL_FALLBACK_PACKAGES = frozenset(
+    {"@earendil-works/pi-coding-agent", "@agentclientprotocol/codex-acp"}
+)
 NPM_OFFICIAL_REGISTRY = "https://registry.npmjs.org"
 
 _STATUS_VALUES = frozenset(
@@ -1556,6 +1558,12 @@ def _check_standalone_backend(
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             items.extend(pool.map(_run_probe, pending_probes))
+
+    # codex 配套 ACP 适配器随 codex 模块一并检查/升级，不受 codex 本身来自 brew/standalone 的归属影响
+    if only_modules is None or "codex" in only_modules:
+        _mark_backend_module(
+            npm_items, ("@agentclientprotocol/codex-acp",), "codex", match_short=False
+        )
 
     # claude-plugins 与 pi-packages 扩展检查（仅当工具在位且已配置扩展时）
     if only_modules is None or "claude-plugins" in only_modules:

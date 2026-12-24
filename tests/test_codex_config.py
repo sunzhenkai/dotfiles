@@ -301,3 +301,66 @@ def test_install_codex_preserves_provider_and_mcp_roundtrip(tmp_home: Path) -> N
     again = _install(tmp_home)
     assert again.returncode == 0, again.stdout + again.stderr
     assert "unchanged" in again.stdout
+
+
+def test_install_codex_deploys_acpx_wrapper_and_merges_config(tmp_home: Path) -> None:
+    acpx_dir = tmp_home / ".acpx"
+    acpx_dir.mkdir(parents=True)
+    acpx_cfg = acpx_dir / "config.json"
+    acpx_cfg.write_text(
+        json.dumps(
+            {
+                "ttl": 600,
+                "agents": {
+                    "qoder": {"argv": ["qodercn", "--acp"]},
+                    "codex": {"argv": ["old-codex-acp"]},
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    blocked = _install(tmp_home)
+    assert blocked.returncode != 0
+    assert "takeover=backup" in blocked.stdout
+
+    env = os.environ.copy()
+    env["HOME"] = str(tmp_home)
+    env["DOTFILES_ROOT"] = str(ROOT)
+    env.pop("DOTF_CODEX_PROFILE", None)
+    first = subprocess.run(
+        ["bash", str(ROOT / "bin" / "dotf"), "codex", "-c", "--takeover=backup", "--yes"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(ROOT),
+        check=False,
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    wrapper = acpx_dir / "codex-acp-wrapper.sh"
+    assert wrapper.is_file()
+    assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
+    assert "CODEX_PATH" in wrapper.read_text(encoding="utf-8")
+    assert not (tmp_home / ".codex" / "acpx").exists()
+
+    assert acpx_cfg.is_file()
+    assert stat.S_IMODE(acpx_cfg.stat().st_mode) == 0o600
+    parsed = json.loads(acpx_cfg.read_text(encoding="utf-8"))
+    assert parsed["ttl"] == 600
+    assert parsed["agents"]["qoder"] == {"argv": ["qodercn", "--acp"]}
+    assert parsed["agents"]["codex"] == {"argv": [str(wrapper)]}
+
+    # Local edits to unmanaged keys after takeover must be preserved on re-run.
+    parsed["defaultPermissions"] = "approve-reads"
+    acpx_cfg.write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
+
+    reconcile = _install(tmp_home)
+    assert reconcile.returncode == 0, reconcile.stdout + reconcile.stderr
+    assert json.loads(acpx_cfg.read_text(encoding="utf-8"))["defaultPermissions"] == "approve-reads"
+
+    second = _install(tmp_home)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "unchanged" in second.stdout

@@ -1,0 +1,9 @@
+{
+  "agents": {
+    "codex": {
+      "argv": [
+        "@HOME@/.acpx/codex-acp-wrapper.sh"
+      ]
+    }
+  }
+}
