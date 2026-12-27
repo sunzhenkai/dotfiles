@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -254,6 +255,12 @@ def test_arch_linux_system_managed_and_stale_mise_shim(
     monkeypatch.setattr(packages.mod_registry, "detect_os", lambda: "arch")
     monkeypatch.setattr(packages, "resolve_brew", lambda: (None, None))
     monkeypatch.setattr(packages, "detect_system_pm", lambda: "pacman")
+    # _resolve_executable 在 which 命中失效 shim 后仍会扫 PATH / extra_dirs；
+    # 必须隔离宿主 HOME 与 PATH，否则 Ubuntu/nvm 上的真实 npm 会漏进本测试。
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(mise_shim_npm.parent))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("MISE_DATA_DIR", raising=False)
     monkeypatch.setattr(packages.shutil, "which", lambda name: str(mise_shim_npm) if name == "npm" else ("/usr/bin/mise" if name == "mise" else None))
 
     npm_bin, _ = packages.resolve_npm()
@@ -296,6 +303,46 @@ def test_arch_linux_system_managed_and_stale_mise_shim(
 
     # 还原权限以便 pytest tmp_path 清理
     nm_pkg.chmod(0o755)
+
+
+def test_stale_mise_shim_falls_through_to_later_path_npm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    shim_dir = home / ".local" / "share" / "mise" / "shims"
+    shim_dir.mkdir(parents=True)
+    shim_npm = shim_dir / "npm"
+    shim_npm.write_text("#!/bin/sh\n", encoding="utf-8")
+    shim_npm.chmod(0o755)
+
+    real_dir = tmp_path / "real-bin"
+    real_dir.mkdir()
+    real_npm = real_dir / "npm"
+    real_npm.write_text("#!/bin/sh\n", encoding="utf-8")
+    real_npm.chmod(0o755)
+    mise_bin = real_dir / "mise"
+    mise_bin.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    mise_bin.chmod(0o755)
+
+    npm_prefix = tmp_path / "npm-prefix"
+    npm_prefix.mkdir()
+
+    def fake_run(argv: list[str], **kwargs):
+        if argv == ["mise", "which", "npm"]:
+            return _cp(argv, 1, "", "not installed")
+        if argv == [str(real_npm), "prefix", "-g"]:
+            return _cp(argv, 0, f"{npm_prefix}\n")
+        return _cp(argv, 1, "")
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{shim_dir}{os.pathsep}{real_dir}")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("MISE_DATA_DIR", raising=False)
+    monkeypatch.setattr(packages, "_run_cmd", fake_run)
+
+    npm_bin, prefix = packages.resolve_npm()
+    assert npm_bin == str(real_npm)
+    assert prefix == str(npm_prefix)
 
 
 def test_brew_upgrade_never_runs_bare_and_npm_uses_mirror_and_reshim(
