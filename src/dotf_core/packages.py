@@ -402,6 +402,7 @@ def _is_mise_shim(path: str) -> bool:
 
 
 def _resolve_executable(name: str, extra_dirs: tuple[str, ...] = ()) -> str | None:
+    """按 which → PATH → extra_dirs 解析可执行文件；失效 mise shim 跳过后继续探测。"""
     candidates: list[str] = []
     seen: set[str] = set()
     found = shutil.which(name)
