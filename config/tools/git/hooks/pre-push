@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Generic pre-push privacy guard for public Git remotes.
+# Zero private data lives in this script: private regex rules are loaded at runtime
+# from $GIT_PUBLIC_DENYLIST_FILE (default: ~/.agent-state/security/public-denylist.regex, 0600).
+# If the denylist file does not exist or the push target is not a public host, this hook exits 0.
+
+set -euo pipefail
+
+if [ "${ALLOW_PUBLIC_PRIVACY_OVERRIDE:-0}" = "1" ]; then
+  echo "[pre-push] WARNING: ALLOW_PUBLIC_PRIVACY_OVERRIDE=1 set, bypassing public privacy check." >&2
+  exit 0
+fi
+
+remote_name="${1:-}"
+remote_url="${2:-}"
+
+if [ -z "$remote_url" ] && [ -n "$remote_name" ]; then
+  remote_url="$(git remote get-url "$remote_name" 2>/dev/null || true)"
+fi
+
+public_hosts_re="${GIT_PUBLIC_PRIVACY_HOSTS:-github\.com|gitlab\.com|bitbucket\.org|codeberg\.org}"
+if ! printf '%s\n' "$remote_url" | grep -Eiq "$public_hosts_re"; then
+  exit 0
+fi
+
+denylist_file="${GIT_PUBLIC_DENYLIST_FILE:-$HOME/.agent-state/security/public-denylist.regex}"
+if [ ! -f "$denylist_file" ]; then
+  exit 0
+fi
+
+tmp_patterns="$(mktemp)"
+trap 'rm -f "$tmp_patterns"' EXIT
+grep -Ev '^[[:space:]]*(#|$)' "$denylist_file" >"$tmp_patterns" || true
+if [ ! -s "$tmp_patterns" ]; then
+  exit 0
+fi
+
+zero_sha="0000000000000000000000000000000000000000"
+found=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+  [ "$local_sha" = "$zero_sha" ] && continue
+
+  if [ "$remote_sha" = "$zero_sha" ]; then
+    # New branch/tag: scan commits not already on any remote tracking branch
+    range="$(git rev-list "$local_sha" --not --remotes 2>/dev/null || true)"
+  else
+    range="$(git rev-list "${remote_sha}..${local_sha}" 2>/dev/null || true)"
+  fi
+
+  [ -z "$range" ] && continue
+
+  for commit in $range; do
+    # Scan commit message and added lines only
+    if git show --format='%B' --no-patch "$commit" | grep -Eiq -f "$tmp_patterns"; then
+      echo "[pre-push] BLOCKED: commit $commit message matched private denylist ($denylist_file)" >&2
+      found=1
+    fi
+
+    diff_hits="$(git diff-tree -p --no-commit-id -r --no-color -U0 "$commit" \
+      | awk '/^\+\+\+ b\// { file=substr($0, 7); next } /^\+[^+]/ { print file ":" substr($0, 2) }' \
+      | grep -Ei -f "$tmp_patterns" \
+      | cut -d: -f1 \
+      | sort -u || true)"
+
+    if [ -n "$diff_hits" ]; then
+      echo "[pre-push] BLOCKED: commit $commit added lines matched private denylist in:" >&2
+      printf '  - %s\n' $diff_hits >&2
+      found=1
+    fi
+  done
+done
+
+if [ "$found" -ne 0 ]; then
+  echo "[pre-push] Push to public remote ($remote_url) aborted." >&2
+  echo "[pre-push] Clean the sensitive identifiers before pushing, or if confirmed false positive run:" >&2
+  echo "  ALLOW_PUBLIC_PRIVACY_OVERRIDE=1 git push ..." >&2
+  exit 1
+fi
+
+exit 0

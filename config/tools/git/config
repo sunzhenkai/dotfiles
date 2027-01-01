@@ -1,3 +1,5 @@
+[core]
+	hooksPath = ~/.config/git/hooks
 [pull]
 	rebase = false
 [init]
