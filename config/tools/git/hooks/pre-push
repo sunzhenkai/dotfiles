@@ -25,6 +25,7 @@ fi
 
 denylist_file="${GIT_PUBLIC_DENYLIST_FILE:-$HOME/.agent-state/security/public-denylist.regex}"
 if [ ! -f "$denylist_file" ]; then
+  echo "[pre-push] WARNING: privacy denylist not found ($denylist_file), skipping public privacy check." >&2
   exit 0
 fi
 
@@ -58,7 +59,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       found=1
     fi
 
-    diff_hits="$(git diff-tree -p --no-commit-id -r --no-color -U0 "$commit" \
+    # --root 覆盖新仓首个 initial commit；-m --first-parent 覆盖 merge commit 引入的新增行
+    diff_hits="$(git diff-tree --root -m --first-parent -p --no-commit-id -r --no-color -U0 "$commit" \
       | awk '/^\+\+\+ b\// { file=substr($0, 7); next } /^\+[^+]/ { print file ":" substr($0, 2) }' \
       | grep -Ei -f "$tmp_patterns" \
       | cut -d: -f1 \
