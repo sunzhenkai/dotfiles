@@ -22,21 +22,26 @@ profiles:
       - zsh
       - starship
 
+  core-dev:
+    desc: 跨机通用开发工具基线（凭据/多仓/Agent 工具包）
+    modules:
+      - senv
+      - grepom
+      - agents
+
   remote:
     desc: 远程/无桌面开发环境
-    includes: [minimal]
+    includes: [minimal, core-dev]
     modules:
       - golang
       - nvim
       - tmux
       - herdr
       - delta
-      - grepom
-      - agents
 
   desktop:
     desc: 桌面环境（模块仍按 OS 过滤）
-    includes: [minimal]
+    includes: [minimal, core-dev]
     modules:
       - nvim
       - tmux

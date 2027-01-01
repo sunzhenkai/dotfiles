@@ -137,10 +137,18 @@ setup_sdk() {
     return 1
   fi
 
-  # 定义要安装的 SDK 及其版本
-  local go_versions=("1.24.9")
-  local python_versions=("3.13.12")
-  local node_versions=("${DOTF_SDK_NODE_VERSION:-24.22.1}")
+  # 从单一真相源 scripts/modules/sdk/versions.sh 加载 SDK 默认版本
+  local versions_file="${SCRIPT_DIR}/scripts/modules/sdk/versions.sh"
+  local GO_VERSION="1.24.9"
+  local PYTHON_VERSION="3.13.12"
+  local NODE_VERSION="24.22.1"
+  if [ -f "$versions_file" ]; then
+    # shellcheck source=/dev/null
+    source "$versions_file"
+  fi
+  local go_versions=("${DOTF_SDK_GO_VERSION:-$GO_VERSION}")
+  local python_versions=("${DOTF_SDK_PYTHON_VERSION:-$PYTHON_VERSION}")
+  local node_versions=("${DOTF_SDK_NODE_VERSION:-$NODE_VERSION}")
   local version current_ver
 
   # 安装 Go 多版本
